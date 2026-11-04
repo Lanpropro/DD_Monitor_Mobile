@@ -1,6 +1,10 @@
-# Flutter 移动端预览
+# DD Monitor Mobile
 
 Android 与 iOS 共用 Dart 界面、布局、关注状态与匿名 B站取流逻辑。
+
+独立仓库：https://github.com/Lanpropro/DD_Monitor_Mobile
+
+由 [DD_Monitor_CE](https://github.com/Lanpropro/DD_Monitor_CE) 的 `mobile/` 拆分，后续移动端开发、Issue 与 PR 均在本仓库进行。迁移来源与历史映射见 [docs/migration.md](docs/migration.md)，贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 播放器通过 video_player 使用 Android Media3 / iOS AVPlayer。
 
 ## 本版功能
@@ -40,8 +44,9 @@ iOS 工程已生成，最低 iOS15；Windows 上不能完成 iOS 构建、签名
 使用 Flutter3.47.9 / Dart3.13.7、JDK21、Android SDK36、NDK28.2.13676358、CMake3.22.1及项目 Gradle wrapper。
 最低 Android7.0/API24；APK 包含 arm64-v8a、armeabi-v7a、x86_64，预览使用独立应用 ID 与 debug 签名。
 
-将 Flutter SDK 的 bin 加入 PATH；仓库根目录 `run.cmd --mobile` 启动移动端，多设备时按提示选择。
-`run.cmd` 不带参数继续启动 Windows 客户端。SDK、Pub/Gradle 缓存与 AVD 可放到其他磁盘，不提交本机路径。
+将 Flutter SDK 的 bin 加入 PATH；本仓库根目录 `run.cmd` 启动移动端，多设备时按提示选择。
+也可使用 `run.cmd -d <设备ID>` 指定设备，或直接运行 `flutter run`。本仓库只包含移动端，不依赖桌面仓库。
+SDK、Pub/Gradle 缓存与 AVD 可放到其他磁盘，不提交本机路径。
 
 在本目录执行：
 
@@ -62,4 +67,6 @@ flutter build apk --debug
 人工验收：关注页添加数字房间号 → 查看封面大卡片 → 点卡片与目标位置 → 切换布局/声音 → 暂停和后台返回 → 全屏返回 → 移除画面 → 重新启动检查关注仍在。
 关注与选位的所有图片都来自公开接口；空列表和图片加载失败显示明确空态，不内置虚构主播。
 
-旧 Kotlin/Chaquopy 原型位于 Git 提交86f841c，当前移动端入口为本目录。
+旧 Kotlin/Chaquopy 原型保留在桌面仓库提交 `86f841c`，不包含在本仓库。移动端以 Flutter 工程根目录为唯一开发入口。
+
+沿用来源仓库的 LGPL-2.1 许可证，见 [LICENSE](LICENSE)。

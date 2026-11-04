@@ -1,0 +1,15 @@
+# 开发与贡献
+
+本仓库独立维护 Android/iOS Flutter 客户端。移动端的 Issue、分支与 PR 均提交到本仓库，不再提交到 DD_Monitor_CE。
+
+- 日常开发基于 `develop`，功能与修复使用 `function/<简短英文名称>`，PR 面向 `develop`；准备发布时通过 PR 合入 `main`。
+- 同一功能的验收反馈追加到原 PR。人工验收通过并检查通过后再合并；保留共享历史，撤销使用 revert。
+- 开始前检查当前目录、分支和 `git status --short`；每个完成的改动更新相关测试、验证并单独提交，只暂存本次文件。
+- 日常启动与人工验收使用仓库根目录 `run.cmd`，其他系统可使用 `flutter run`。设备 ID 用 `flutter devices` 查询。
+- 运行 `flutter pub get --enforce-lockfile`、`dart format --output=none --set-exit-if-changed lib test integration_test`、`flutter analyze`、`flutter test` 和 `git diff --check`。
+- 播放或交互调整还需执行 `flutter test integration_test/watch_test.dart -d <设备ID>`；此测试匿名访问公开房间，停播或网络故障可能导致失败，不读取真实账号或发送弹幕。
+- 构建使用 `flutter build apk --debug`。iOS 构建与签名需要 macOS/Xcode；模拟器不能替代手机、平板真机性能验收。
+- 具体卡顿与故障先采集真实复现、对应代码路径和耗时，再针对性修复；合成测试仅作为功能回归。
+- 个人账号、Cookie、SDK路径、缓存、构建产物、签名密钥和本机插件不提交。沿用 LGPL-2.1 许可证。
+
+依赖版本、功能范围与人工验收步骤见 [README.md](README.md)。
