@@ -2,6 +2,7 @@
 setlocal
 chcp 65001 >nul
 pushd "%~dp0"
+if /i "%~1"=="--gpui-arm64" goto arm
 if /i "%~1"=="--gpui" goto gpui
 where flutter.bat >nul 2>nul
 if errorlevel 1 (
@@ -10,6 +11,12 @@ if errorlevel 1 (
     exit /b 1
 )
 call flutter.bat run %*
+set "MOBILE_EXIT=%ERRORLEVEL%"
+popd
+exit /b %MOBILE_EXIT%
+
+:arm
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0gpui\run.ps1" -Arm64
 set "MOBILE_EXIT=%ERRORLEVEL%"
 popd
 exit /b %MOBILE_EXIT%

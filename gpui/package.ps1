@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Library,
     [Parameter(Mandatory)][string]$OutputDir,
+    [Parameter(Mandatory)][ValidateSet('x86_64','arm64-v8a')][string]$Abi,
     [string]$Keystore
 )
 
@@ -10,11 +11,11 @@ $sdk = $env:ANDROID_HOME
 if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
 if (-not $sdk) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
 $tools = Join-Path $sdk 'build-tools\36.0.0'
-$androidJar = Join-Path $sdk 'platforms\android-36\android.jar'
+
 $Library = (Resolve-Path -LiteralPath $Library).Path
 $OutputDir = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)).FullName
-$unsigned = Join-Path $OutputDir 'ddmonitor-gpui-unsigned.apk'
-$aligned = Join-Path $OutputDir 'ddmonitor-gpui-aligned.apk'
+
+
 $apk = Join-Path $OutputDir 'ddmonitor-gpui.apk'
 
 # The APK contains exactly one ABI. Reject incompatible ELF headers before packaging.
@@ -24,8 +25,8 @@ try {
     if ($inputFile.Read($header, 0, 20) -ne 20 -or
         [BitConverter]::ToString($header, 0, 6) -ne '7F-45-4C-46-02-01' -or
         [BitConverter]::ToUInt16($header, 16) -ne 3 -or
-        [BitConverter]::ToUInt16($header, 18) -ne 62) {
-        throw 'Expected an x86_64 ELF shared library.'
+        [BitConverter]::ToUInt16($header, 18) -ne $(if ($Abi -eq 'arm64-v8a') { 183 } else { 62 })) {
+        throw 'ELF architecture does not match the requested ABI.'
     }
 } finally {
     $inputFile.Dispose()
@@ -47,29 +48,18 @@ if (-not $Keystore) {
 }
 $Keystore = (Resolve-Path -LiteralPath $Keystore).Path
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-try {
-    & "$tools\aapt2.exe" link -o $unsigned -I $androidJar --manifest "$PSScriptRoot\AndroidManifest.xml"
-    if ($LASTEXITCODE) { throw "aapt2 link failed ($LASTEXITCODE)" }
-    $zip = [IO.Compression.ZipFile]::Open($unsigned, [IO.Compression.ZipArchiveMode]::Update)
-    try {
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-            $zip, $Library, 'lib/x86_64/libddmonitor_gpui.so', [IO.Compression.CompressionLevel]::NoCompression
-        )
-    } finally {
-        $zip.Dispose()
-    }
-
-    & "$tools\zipalign.exe" -P 16 -f 4 $unsigned $aligned
-    if ($LASTEXITCODE) { throw "zipalign failed ($LASTEXITCODE)" }
-    & "$tools\apksigner.bat" sign --ks $Keystore --ks-key-alias androiddebugkey `
-        --ks-pass pass:android --key-pass pass:android --v4-signing-enabled false --out $apk $aligned
-    if ($LASTEXITCODE) { throw "apksigner sign failed ($LASTEXITCODE)" }
-    & "$tools\apksigner.bat" verify $apk
-    if ($LASTEXITCODE) { throw "apksigner verify failed ($LASTEXITCODE)" }
-    & "$tools\zipalign.exe" -c -P 16 4 $apk
-    if ($LASTEXITCODE) { throw "APK alignment check failed ($LASTEXITCODE)" }
-    Write-Output $apk
-} finally {
-    Remove-Item -LiteralPath $unsigned, $aligned -Force -ErrorAction SilentlyContinue
-}
+$native = [IO.Directory]::CreateDirectory((Join-Path $OutputDir "jniLibs\$Abi")).FullName
+Copy-Item -LiteralPath $Library -Destination (Join-Path $native 'libddmonitor_gpui.so') -Force
+$gradle = if (Test-Path -LiteralPath "$PSScriptRoot\..\android\gradlew.bat") {
+    "$PSScriptRoot\..\android\gradlew.bat"
+} else { 'gradle.bat' }
+& $gradle -p $PSScriptRoot --console=plain --max-workers=3 "-PoutputDir=$OutputDir" "-PdebugKey=$Keystore" assembleDebug
+if ($LASTEXITCODE) { throw "Android build failed ($LASTEXITCODE)" }
+$built = Get-ChildItem -LiteralPath "$OutputDir\build\outputs\apk\debug" -Filter '*.apk'
+if (@($built).Count -ne 1) { throw 'Expected a single APK.' }
+Copy-Item -LiteralPath $built.FullName -Destination $apk -Force
+& "$tools\apksigner.bat" verify $apk
+if ($LASTEXITCODE) { throw 'APK signing verification failed.' }
+& "$tools\zipalign.exe" -c -P 16 4 $apk
+if ($LASTEXITCODE) { throw 'APK alignment check failed.' }
+Write-Output $apk

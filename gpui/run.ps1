@@ -1,3 +1,4 @@
+param([switch]$Arm64, [string]$Serial)
 $ErrorActionPreference = 'Stop'
 if (-not $env:ANDROID_HOME) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
 if (-not $env:JAVA_HOME) { throw 'Set JAVA_HOME to the JDK directory.' }
@@ -7,13 +8,17 @@ if (-not $env:ANDROID_NDK_HOME) {
 if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target' }
 $env:CARGO_TARGET_DIR = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CARGO_TARGET_DIR)
 $toolchain = Join-Path $env:ANDROID_NDK_HOME 'toolchains\llvm\prebuilt\windows-x86_64\bin'
-$env:CC_x86_64_linux_android = Join-Path $toolchain 'clang.exe'
-$env:CXX_x86_64_linux_android = Join-Path $toolchain 'clang++.exe'
-$env:AR_x86_64_linux_android = Join-Path $toolchain 'llvm-ar.exe'
-$env:CFLAGS_x86_64_linux_android = '--target=x86_64-linux-android26'
-$env:CXXFLAGS_x86_64_linux_android = $env:CFLAGS_x86_64_linux_android
-$env:CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER = $env:CC_x86_64_linux_android
-$env:CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS = '-C link-arg=--target=x86_64-linux-android26 -C link-arg=-Wl,-z,max-page-size=16384'
+$target = if ($Arm64) { 'aarch64-linux-android' } else { 'x86_64-linux-android' }
+$abi = if ($Arm64) { 'arm64-v8a' } else { 'x86_64' }
+$suffix = $target.Replace('-', '_')
+$prefix = 'CARGO_TARGET_' + $suffix.ToUpperInvariant()
+Set-Item "env:CC_$suffix" (Join-Path $toolchain 'clang.exe')
+Set-Item "env:CXX_$suffix" (Join-Path $toolchain 'clang++.exe')
+Set-Item "env:AR_$suffix" (Join-Path $toolchain 'llvm-ar.exe')
+Set-Item "env:CFLAGS_$suffix" "--target=${target}26"
+Set-Item "env:CXXFLAGS_$suffix" "--target=${target}26"
+Set-Item "env:${prefix}_LINKER" (Join-Path $toolchain 'clang.exe')
+Set-Item "env:${prefix}_RUSTFLAGS" "-C link-arg=--target=${target}26 -C link-arg=-Wl,-z,max-page-size=16384"
 $env:RUST_FONTCONFIG_DLOPEN = 'on'
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 $avd = 'DDMonitor_Tablet_API36'
@@ -34,19 +39,26 @@ function Find-TabletEmulator {
     throw "Start the $avd emulator before running this prototype."
 }
 
-$device = Find-TabletEmulator
+function Get-TargetDevice {
+    if (-not $Arm64) { return Find-TabletEmulator }
+    if (-not $Serial) { return }
+    $actual = & $adb -s $Serial shell getprop ro.product.cpu.abi
+    if ($LASTEXITCODE -or $actual -ne 'arm64-v8a') { throw 'Specify a connected ARM64 tablet.' }
+    return $Serial
+}
+$device = Get-TargetDevice
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    & cargo build --locked --target x86_64-linux-android --lib
+    & cargo build --locked --target $target --lib
     if ($LASTEXITCODE) { throw "cargo build failed ($LASTEXITCODE)" }
-    $library = Join-Path $env:CARGO_TARGET_DIR 'x86_64-linux-android\debug\libddmonitor_gpui.so'
-    $output = Join-Path $env:CARGO_TARGET_DIR 'apk'
-    Add-Type -AssemblyName System.IO.Compression
-    & "$PSScriptRoot\package.ps1" -Library $library -OutputDir $output
-    if ((Find-TabletEmulator) -ne $device) { throw "The $avd emulator changed during the build." }
+    $library = Join-Path $env:CARGO_TARGET_DIR "$target\debug\libddmonitor_gpui.so"
+    $output = Join-Path $env:CARGO_TARGET_DIR "apk\$abi"
+    & "$PSScriptRoot\package.ps1" -Library $library -OutputDir $output -Abi $abi
+    if (-not $device) { return }
+    if ((Get-TargetDevice) -ne $device) { throw "The $avd emulator changed during the build." }
     & $adb -s $device install -r (Join-Path $output 'ddmonitor-gpui.apk')
     if ($LASTEXITCODE) { throw "APK installation failed ($LASTEXITCODE)" }
-    $result = & $adb -s $device shell am start -S -W -n "$package/android.app.NativeActivity"
+    $result = & $adb -s $device shell am start -S -W -n "$package/.TabletActivity"
     $result
     if ($LASTEXITCODE -or $result -notcontains 'Status: ok') { throw 'Failed to launch DD Monitor GPUI.' }
 } finally {

@@ -2,9 +2,9 @@
 
 [移动端开发手册](docs/README.md) · [产品路线与试用节点](docs/product/roadmap.md) · [验收矩阵](docs/testing/acceptance.md)
 
-Rust + GPUI 当前为平板离线实验。下方原客户端章节描述保留的 Flutter 工程，真实播放能力需在 GPUI 中单独验证。
+Rust + GPUI 平板开发版支持本地演示与匿名单路、双路试播。入口为「我的 → 功能中心」。ARM64 已能打包，真机验证待完成。下方保留原 Flutter 客户端说明。
 
-平板实验入口为 `run.cmd --gpui`，可在「设置 → 导航样式」选择贴底工具栏、关注抽屉或顶部页签，重启后保留选择。详见 [Rust + GPUI 平板交互实验](gpui/README.md)。
+平板实验入口为 `run.cmd --gpui`，可在「我的 → 设置 → 外观与导航」选择贴底工具栏、关注抽屉或顶部页签，重启后保留选择。详见 [Rust + GPUI 平板交互实验](gpui/README.md)。
 
 ## 原客户端（Flutter）
 

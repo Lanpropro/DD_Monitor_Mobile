@@ -47,6 +47,7 @@ pub enum Page {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Overlay {
     Layouts,
+    Shrink(usize),
     Place(usize),
     Replace { room: usize, slot: usize },
     Quality,
@@ -59,6 +60,7 @@ pub enum Action {
     Profile(Edit),
     Back,
     AllFollows,
+    Trial(usize),
     Layouts,
     Layout(usize),
     Room(usize),
@@ -81,6 +83,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preview {
     pub room: usize,
+    pub live: Option<usize>,
     pub paused: bool,
     pub audible: bool,
     pub comments: bool,
@@ -92,6 +95,7 @@ impl Preview {
     fn new(room: usize) -> Self {
         Self {
             room,
+            live: None,
             paused: false,
             audible: false,
             comments: false,
@@ -101,13 +105,25 @@ impl Preview {
     }
 }
 
+impl Preview {
+    pub fn title(&self) -> &'static str {
+        match self.live {
+            Some(999) => "B 站 · 999",
+            Some(_) => "B 站 · 55",
+            None => ROOMS[self.room].0,
+        }
+    }
+}
 pub struct Wall {
+    pub status: [crate::playback::Status; 2],
+    generation: usize,
     pub page: Page,
     pub profile: Profile,
     pub all_follows: bool,
     pub dock: Dock,
     pub overlay: Option<Overlay>,
     pub preset: usize,
+    pub split: f32,
     pub slots: [Option<Preview>; 9],
     pub selected: Option<usize>,
     pub fullscreen: bool,
@@ -123,11 +139,14 @@ impl Default for Wall {
         slots[0].as_mut().unwrap().audible = true;
         Self {
             page: Page::Wall,
+            generation: 0,
+            status: Default::default(),
             profile: Profile::default(),
             all_follows: false,
             overlay: None,
             dock: Dock::Bar,
             preset: 3,
+            split: 0.5,
             slots,
             selected: Some(0),
             fullscreen: false,
@@ -137,6 +156,15 @@ impl Default for Wall {
 }
 
 impl Wall {
+    pub fn rectangles(&self, preset: usize) -> Vec<crate::layout::Rect> {
+        let mut r = cells(preset);
+        if preset == 2 {
+            r[0].w = self.split;
+            r[1].x = self.split;
+            r[1].w = 1. - self.split;
+        }
+        r
+    }
     pub fn content_height(&self, h: f32, visible: bool) -> f32 {
         if visible && self.dock == Dock::Bar && !self.fullscreen {
             h - 91.
@@ -183,6 +211,30 @@ impl Wall {
 
     pub fn act(&mut self, action: Action) {
         match action {
+            Action::Trial(count) => {
+                self.slots = [None; 9];
+                self.status = Default::default();
+                self.preset = match count {
+                    1 => 0,
+                    2 => 2,
+                    _ => 3,
+                };
+                for i in 0..if count == 0 { 4 } else { count } {
+                    let mut p = Preview::new(i);
+                    p.audible = i == 0;
+                    if count > 0 {
+                        self.generation += 1;
+                        p.live = Some([999, 55][i]);
+                        p.quality = 250;
+                        p.refreshes = self.generation;
+                    }
+                    self.slots[i] = Some(p);
+                }
+                self.selected = Some(0);
+                self.page = Page::Wall;
+                self.fullscreen = false;
+                self.overlay = None;
+            }
             Action::Profile(edit) => self.profile.edit(edit),
             Action::AllFollows => self.all_follows = true,
             Action::Back => {
@@ -213,8 +265,14 @@ impl Wall {
             }
             Action::Layouts => self.overlay = Some(Overlay::Layouts),
             Action::Layout(preset) => {
-                self.preset = preset;
                 let n = cells(preset).len();
+                if self.slots[n..].iter().flatten().any(|p| p.live.is_some())
+                    && self.overlay != Some(Overlay::Shrink(preset))
+                {
+                    self.overlay = Some(Overlay::Shrink(preset));
+                    return;
+                }
+                self.preset = preset;
                 self.slots[n..].fill(None);
                 if self.selected.is_some_and(|i| i >= n) {
                     self.selected = self.slots.iter().position(Option::is_some);
@@ -251,6 +309,11 @@ impl Wall {
                 let Some(p) = self.slots[i].as_mut() else {
                     return;
                 };
+                if p.live.is_some() && matches!(control, Action::Quality(_) | Action::Refresh) {
+                    self.generation += 1;
+                    self.status[p.room] = Default::default();
+                    p.refreshes = self.generation;
+                }
                 match control {
                     Action::Pause => p.paused = !p.paused,
                     Action::Sound => {
@@ -265,7 +328,11 @@ impl Wall {
                         p.quality = q;
                         self.overlay = None;
                     }
-                    Action::Refresh => p.refreshes += 1,
+                    Action::Refresh => {
+                        if p.live.is_none() {
+                            p.refreshes += 1
+                        }
+                    }
                     Action::Comments => p.comments = !p.comments,
                     Action::Fullscreen => self.fullscreen = !self.fullscreen,
                     Action::Remove => {

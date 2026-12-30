@@ -13,7 +13,7 @@
 
 ## Android 当前差距
 
-[清单](../../gpui/AndroidManifest.xml) 是 API 26 起的横屏离线实验。现有[启动器](../../gpui/run.ps1)确认指定 x86_64 AVD，[打包器](../../gpui/package.ps1)仅接受 x86_64 动态库。ARM 支持需要增加编译目标、ABI 校验和对应 APK 路径，保留错误设备拦截。测试包与正式包的应用 ID、签名和覆盖升级策略在首次对外安装前固定。
+[Android 宿主](../../gpui/android/TabletActivity.java) 为 API 26 起的横屏开发预览。沿用 NativeActivity，GPUI 提交透明前景，Media3 将画面输出到下层窗口内的 TextureView。[启动器](../../gpui/run.ps1) 默认只安装到指定 x86_64 AVD，ARM64 默认只构建。[打包器](../../gpui/package.ps1) 检查 ELF 架构、签名和对齐。ARM64 安装与合成效果仍待真机确认。测试包与正式包的应用 ID、签名和覆盖升级策略在首次对外安装前固定。
 
 ## 平台行为
 

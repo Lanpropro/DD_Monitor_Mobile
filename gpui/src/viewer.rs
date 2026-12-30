@@ -60,10 +60,12 @@ const PAGES: [(Page, &str, &str); 3] = [
 
 struct Viewer {
     wall: Wall,
+    last_output: String,
     data_dir: Option<PathBuf>,
     art: [Arc<RenderImage>; 4],
     visible: bool,
     idle: Option<Task<()>>,
+    divider: Option<f32>,
     drag: Option<(usize, Option<usize>)>,
     animate_switch: bool,
 }
@@ -78,7 +80,29 @@ impl Viewer {
                 wall.auto_hide = auto;
             }
         }
+        if let Some(win) = jni::platform().and_then(|p| p.primary_window()) {
+            win.set_transparent(true);
+        }
+        let events = crate::video_bridge::connect();
+        cx.spawn(async move |this, cx| {
+            while let Ok((id, generation, data)) = events.recv().await {
+                if this
+                    .update(cx, |view, cx| {
+                        if id == 0 && data == "back" {
+                            view.activate(Action::Back, cx);
+                        } else if view.wall.receive(id, generation, &data) {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let mut view = Self {
+            last_output: String::new(),
             wall,
             data_dir,
             art: [
@@ -90,6 +114,7 @@ impl Viewer {
             visible: true,
             idle: None,
             drag: None,
+            divider: None,
             animate_switch: false,
         };
         view.wake(cx);
@@ -102,6 +127,7 @@ impl Viewer {
         if self.wall.auto_hide
             && self.wall.page == Page::Wall
             && self.wall.overlay.is_none()
+            && self.divider.is_none()
             && self.drag.is_none()
         {
             let delay = self.wall.profile.prefs.timeout;
@@ -118,7 +144,10 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
-        if self.visible || matches!(action, Action::Select(i) if self.wall.slots[i].is_some()) {
+        if self.visible
+            || action == Action::Back
+            || matches!(action, Action::Select(i) if self.wall.slots[i].is_some())
+        {
             let previous = self.wall.page;
             let old = (self.wall.profile.prefs, self.wall.auto_hide);
             self.wall.act(action);
@@ -171,7 +200,37 @@ impl Viewer {
             return;
         }
         let size = window.viewport_size();
-        let tiles = cells(self.wall.preset);
+        let width = f32::from(size.width);
+        if self.wall.preset == 2
+            && (self.divider.is_some()
+                || event.phase == TouchPhase::Started
+                    && (f32::from(event.start_position.x) - width * self.wall.split).abs() < 22.
+                    && (f32::from(event.start_position.y) - f32::from(size.height) * 0.45).abs()
+                        < 80.)
+        {
+            window.prevent_default();
+            match event.phase {
+                TouchPhase::Started => {
+                    self.divider = Some(self.wall.split);
+                    self.wake(cx);
+                }
+                TouchPhase::Moved => {
+                    self.wall.split = (f32::from(event.position.x) / width).clamp(0.30, 0.70)
+                }
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    if let Some(old) = self.divider.take() {
+                        if event.phase == TouchPhase::Cancelled {
+                            self.wall.split = old;
+                        }
+                        log::info!("divider {}", self.wall.split);
+                    }
+                    self.wake(cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let tiles = self.wall.rectangles(self.wall.preset);
         let slot = |p: Point<Pixels>| {
             if self
                 .wall
@@ -349,7 +408,18 @@ impl Viewer {
                         .justify_end()
                         .gap(px(10.))
                         .child(div().size(px(7.)).rounded_full().bg(rgb(BLUE)))
-                        .child(label(format!("{used} 路画面   ·   演示"), 14., t.muted)),
+                        .child(label(
+                            format!(
+                                "{used} 路画面   ·   {}",
+                                if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
+                                    "试播"
+                                } else {
+                                    "演示"
+                                }
+                            ),
+                            14.,
+                            t.muted,
+                        )),
                 );
         }
         tap(dock, Action::Stay, cx)
@@ -482,16 +552,28 @@ impl Viewer {
             .gap(px(7.))
             .bg(rgba(0x0d111796))
             .child(div().rounded_full().size(px(6.)).bg(rgb(0xfb7299)))
-            .child(label("演示", 12., WHITE));
+            .child(label(
+                if p.live.is_some() { "试播" } else { "演示" },
+                12.,
+                WHITE,
+            ));
         let room = surface()
             .h(px(34.))
             .px(px(10.))
             .bg(rgba(0x0d111796))
-            .child(label(ROOMS[p.room].0, 14., WHITE).font_weight(FontWeight::SEMIBOLD));
-        let quality = surface()
-            .w(px(66.))
-            .h(px(34.))
-            .child(label(QUALITY[p.quality], 14., WHITE).font_weight(FontWeight::BOLD));
+            .child(label(p.title(), 14., WHITE).font_weight(FontWeight::SEMIBOLD));
+        let quality = surface().w(px(66.)).h(px(34.)).child(
+            label(
+                if p.live.is_some() {
+                    self.wall.status[p.room].label().to_owned()
+                } else {
+                    QUALITY[p.quality].to_owned()
+                },
+                14.,
+                WHITE,
+            )
+            .font_weight(FontWeight::BOLD),
+        );
         let upper = row()
             .top(px(top + 5.))
             .child(title)
@@ -511,7 +593,11 @@ impl Viewer {
         let lower = row()
             .bottom(px(bottom))
             .child(button(
-                if p.paused { "play" } else { "pause" },
+                if p.paused && (p.live.is_none() || self.wall.status[p.room].state == "frame") {
+                    "play"
+                } else {
+                    "pause"
+                },
                 Action::Pause,
             ))
             .child(button(
@@ -539,15 +625,33 @@ impl Viewer {
         let mut tile = at(r.x * w + 3., r.y * h + 3., r.w * w - 6., r.h * h - 6.)
             .rounded(px(8.))
             .overflow_hidden()
-            .bg(rgb(0x101114));
+            .when(!self.wall.slots[i].is_some_and(|p| p.live.is_some()), |e| {
+                e.bg(rgb(0x101114))
+            });
         if let Some(p) = self.wall.slots[i] {
-            tile = tile.child(
-                img(self.art[p.room].clone())
-                    .absolute()
-                    .size_full()
-                    .rounded(px(8.))
-                    .object_fit(ObjectFit::Cover),
-            );
+            if p.live.is_some() {
+                let hint = self.wall.status[p.room].hint();
+                if !hint.is_empty() {
+                    tile = tile.child(
+                        div()
+                            .absolute()
+                            .size_full()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .bg(rgb(0x101114))
+                            .child(label(hint, 16., MUTED)),
+                    );
+                }
+            } else {
+                tile = tile.child(
+                    img(self.art[p.room].clone())
+                        .absolute()
+                        .size_full()
+                        .rounded(px(8.))
+                        .object_fit(ObjectFit::Cover),
+                );
+            }
             if p.comments {
                 tile = tile.child(
                     div()
@@ -590,7 +694,7 @@ impl Viewer {
                         94.
                     };
                 tile = tile.child(self.controls(p, top, bottom, cx));
-                if p.refreshes > 0 {
+                if p.live.is_none() && p.refreshes > 0 {
                     tile = tile.child(
                         div()
                             .absolute()
@@ -623,8 +727,20 @@ impl Viewer {
             return self.tile(self.wall.selected.unwrap(), cells(0)[0], width, height, cx);
         }
         let mut wall = div().size_full();
-        for (i, r) in cells(self.wall.preset).into_iter().enumerate() {
+        for (i, r) in self
+            .wall
+            .rectangles(self.wall.preset)
+            .into_iter()
+            .enumerate()
+        {
             wall = wall.child(self.tile(i, r, width, height, cx));
+        }
+        if self.wall.preset == 2 && self.visible && !self.wall.drawer_open() {
+            wall = wall.child(
+                at(width * self.wall.split - 2., height * 0.5 - 26., 4., 52.)
+                    .bg(rgb(if self.divider.is_some() { BLUE } else { MUTED }))
+                    .rounded_full(),
+            );
         }
         if self.visible && !self.wall.drawer_open() && self.wall.dock != Dock::Bar {
             wall = wall.child(tap(
@@ -691,7 +807,7 @@ impl Viewer {
         cx: &Context<Self>,
     ) -> Div {
         let mut grid = div().relative().w(px(width)).h(px(height));
-        for (i, r) in cells(preset).into_iter().enumerate() {
+        for (i, r) in self.wall.rectangles(preset).into_iter().enumerate() {
             let mut box_ = at(
                 r.x * width + 2.,
                 r.y * height + 2.,
@@ -715,14 +831,16 @@ impl Viewer {
             if place {
                 if let Some(p) = self.wall.slots[i] {
                     box_ = box_
-                        .child(
-                            img(self.art[p.room].clone())
-                                .absolute()
-                                .size_full()
-                                .object_fit(ObjectFit::Cover),
-                        )
+                        .when(p.live.is_none(), |b| {
+                            b.child(
+                                img(self.art[p.room].clone())
+                                    .absolute()
+                                    .size_full()
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                        })
                         .child(surface().px(px(10.)).h(px(32.)).child(label(
-                            ROOMS[p.room].0,
+                            p.title(),
                             14.,
                             WHITE,
                         )));
@@ -772,8 +890,27 @@ impl Viewer {
                     self.miniature(self.wall.preset, w, w * 9. / 16., true, cx),
                 )
             }
-            Overlay::Replace { room, slot } => {
-                let old = self.wall.slots[slot].unwrap();
+            Overlay::Replace { .. } | Overlay::Shrink(_) => {
+                let (title, confirm) = match overlay {
+                    Overlay::Replace { room, slot } => (
+                        format!(
+                            "用{}替换{}？",
+                            ROOMS[room].0,
+                            self.wall.slots[slot].unwrap().title()
+                        ),
+                        Action::Replace,
+                    ),
+                    Overlay::Shrink(preset) => {
+                        let lost = self.wall.slots[cells(preset).len()..]
+                            .iter()
+                            .flatten()
+                            .map(|p| p.title())
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        (format!("布局缩小将关闭 {lost}"), Action::Layout(preset))
+                    }
+                    _ => unreachable!(),
+                };
                 let body = div()
                     .flex()
                     .gap(px(14.))
@@ -790,32 +927,51 @@ impl Viewer {
                             .w(px(156.))
                             .h(px(46.))
                             .bg(rgb(BLUE))
-                            .child(label("替换", 16., WHITE)),
-                        Action::Replace,
+                            .child(label("确认", 16., WHITE)),
+                        confirm,
                         cx,
                     ));
-                (
-                    format!("用{}替换{}？", ROOMS[room].0, ROOMS[old.room].0),
-                    body,
-                )
+
+                (title, body)
             }
             Overlay::Quality => {
-                let q = self.wall.slots[self.wall.selected.unwrap()]
-                    .unwrap()
-                    .quality;
+                let p = self.wall.slots[self.wall.selected.unwrap()].unwrap();
+                let (q, choices) = if p.live.is_some() {
+                    let status = &self.wall.status[p.room];
+                    (status.current, status.choices.clone())
+                } else {
+                    (
+                        p.quality,
+                        QUALITY
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| (i, t.to_string()))
+                            .collect(),
+                    )
+                };
                 let mut body = div().flex().flex_col().gap(px(6.));
-                for (i, title) in QUALITY.iter().enumerate() {
+                if choices.is_empty() {
+                    body = body.child(label("暂无可选档位", 15., MUTED));
+                }
+                for (i, title) in choices {
                     let row = surface()
                         .rounded(px(8.))
                         .w(px(256.))
                         .h(px(48.))
                         .bg(rgb(PANEL))
                         .gap(px(10.))
-                        .child(label(*title, 16., WHITE))
+                        .child(label(title, 16., WHITE))
                         .when(i == q, |node| node.child(icon("check", 18., 0x48d0ff)));
                     body = body.child(tap(row, Action::Quality(i), cx));
                 }
-                ("画质 · 演示".to_string(), body)
+                (
+                    if p.live.is_some() {
+                        "实际画质".to_string()
+                    } else {
+                        "画质 · 演示".to_string()
+                    },
+                    body,
+                )
             }
         };
         let head = div()
@@ -868,6 +1024,15 @@ impl Render for Viewer {
         let size = window.viewport_size();
         let w = f32::from(size.width);
         let h = f32::from(size.height);
+        let outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
+        let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"outputs":outputs}).to_string();
+        if snapshot != self.last_output {
+            if let Err(e) = crate::video_bridge::apply(&snapshot) {
+                log::error!("Video output: {e}");
+            } else {
+                self.last_output = snapshot;
+            }
+        }
         let body = if self.wall.page == Page::Wall || self.wall.drawer_open() {
             self.wall(w, self.wall.content_height(h, self.visible), cx)
                 .into_any_element()
@@ -901,13 +1066,10 @@ impl Render for Viewer {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(
-                if self.wall.page == Page::Wall || self.wall.drawer_open() {
-                    BG
-                } else {
-                    PAGE_BG
-                },
-            ))
+            .when(
+                self.wall.page != Page::Wall && !self.wall.drawer_open(),
+                |e| e.bg(rgb(Theme::new(self.wall.profile.prefs.light).bg)),
+            )
             .font_family("Noto Sans CJK SC")
             .text_color(rgb(WHITE))
             .child(body)

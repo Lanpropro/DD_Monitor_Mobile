@@ -383,7 +383,10 @@ impl Viewer {
                     );
             }
             Section::Tools => {
-                body = body
+                body=body.child(note("匿名试播将替换当前预览墙，使用网络流量。首路默认有声，第二路静音。双路可长按中间分隔线调节比例。"))
+                .child(row("单路试播","B 站 · 999",Action::Trial(1)))
+                .child(row("双路试播","B 站 · 999 和 55",Action::Trial(2)))
+                .child(row("恢复本地演示","停止试播",Action::Trial(0)))
                     .child(row(
                         "控件展示中心",
                         "仅开发版",

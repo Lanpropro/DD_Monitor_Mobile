@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application' version '9.1.0'
+}
+
+def output = file(providers.gradleProperty('outputDir').get())
+layout.buildDirectory.set(new File(output, 'build'))
+android {
+    namespace 'io.github.lanpropro.ddmonitor.gpui'
+    compileSdk 36
+    defaultConfig {
+        minSdk 26
+        targetSdk 36
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDirs = ['android']
+        jniLibs.srcDirs = [new File(output, 'jniLibs')]
+    }
+    signingConfigs.debug {
+        storeFile file(providers.gradleProperty('debugKey').get())
+    }
+    packaging.jniLibs.keepDebugSymbols += ['**/libddmonitor_gpui.so']
+}
+dependencies {
+    compileOnly 'androidx.annotation:annotation-jvm:1.6.0'
+    implementation 'androidx.media3:media3-exoplayer:1.9.2'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.9.2'
+}

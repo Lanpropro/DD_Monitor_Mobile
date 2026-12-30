@@ -1,0 +1,97 @@
+package io.github.lanpropro.ddmonitor.gpui;
+
+import android.net.Uri;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import javax.net.ssl.HttpsURLConnection;
+
+// Public rooms only. Signed CDN URLs stay in memory and never enter UI events.
+final class BiliSource {
+    static final String PLAYER_UA = "Mozilla/5.0 BiliDroid/6.25.0 (bbcallen@gmail.com) os/android model/MuMu "
+        + "mobi_app/android build/6250300 channel/bili innerVer/6250300 osVer/6.0.1 network/2";
+
+    final List<String> urls = new ArrayList<>();
+    final JSONObject qualities = new JSONObject();
+    boolean hls;
+    int current;
+
+    private static JSONObject request(String path) throws Exception {
+        HttpsURLConnection c = (HttpsURLConnection) new URL("https://api.live.bilibili.com" + path).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(12000);
+        c.setRequestProperty("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        c.setRequestProperty("Referer","https://live.bilibili.com/");
+        try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (Thread.interrupted() || bytes.size() > 2097152) throw new IOException();
+                bytes.write(buf, 0, n);
+            }
+            JSONObject response = new JSONObject(bytes.toString("UTF-8"));
+            if (response.getInt("code") != 0) throw new IOException("Live API");
+            return response.getJSONObject("data");
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    static BiliSource resolve(long room, int qn) throws Exception {
+        JSONObject info = request("/room/v1/Room/room_init?id=" + room);
+        if (info.getInt("live_status") != 1) return null;
+        long id = info.getLong("room_id");
+        String path = "/xlive/app-room/v2/index/getRoomPlayInfo?appkey=iVGUTjsxvpLeuDCf&build=6250300"
+            + "&c_locale=zh_CN&channel=bili&codec=0&device=android&device_name=MuMu&dolby=1&format=0%2C2"
+            + "&free_type=0&http=0&mask=0&mobi_app=android&network=wifi&no_playurl=0&only_audio=0&only_video=0"
+            + "&platform=android&play_type=0&protocol=0%2C1&qn=" + qn + "&room_id=" + id
+            + "&s_locale=zh_CN&statistics=" + Uri.encode("{\"appId\":1,\"platform\":3,\"version\":\"6.25.0\",\"abtest\":\"\"}")
+            + "&ts=" + System.currentTimeMillis()/1000;
+        return select(request(path).getJSONObject("playurl_info").getJSONObject("playurl"));
+    }
+
+    static BiliSource select(JSONObject play) throws Exception {
+        JSONArray streams = play.getJSONArray("stream");
+        for (String protocol : new String[]{"http_hls","http_stream"}) {
+            for (int s=0; s<streams.length(); s++) {
+                JSONObject stream = streams.getJSONObject(s);
+                if (!protocol.equals(stream.optString("protocol_name"))) continue;
+                JSONArray formats = stream.getJSONArray("format");
+                for (int f=0; f<formats.length(); f++) {
+                    JSONArray codecs = formats.getJSONObject(f).getJSONArray("codec");
+                    for (int k=0; k<codecs.length(); k++) {
+                        JSONObject codec = codecs.getJSONObject(k);
+                        if (!"avc".equals(codec.optString("codec_name"))) continue;
+                        BiliSource result = new BiliSource();
+                        result.hls = protocol.equals("http_hls");
+                        JSONArray cdns = codec.getJSONArray("url_info");
+                        for(int j=0; j<cdns.length(); j++) {
+                            JSONObject cdn = cdns.getJSONObject(j);
+                            String url = cdn.getString("host")+codec.getString("base_url")+cdn.optString("extra");
+                            if (url.startsWith("https://") && !result.urls.contains(url)) result.urls.add(url);
+                        }
+                        if (result.urls.isEmpty()) continue;
+                        result.current = codec.getInt("current_qn");
+                        result.qualities.put(String.valueOf(result.current), "QN "+result.current);
+                        JSONArray options = codec.optJSONArray("accept_qn");
+                        JSONArray labels = play.optJSONArray("g_qn_desc");
+                        for(int j=0; labels != null && j<labels.length(); j++) {
+                            JSONObject label = labels.getJSONObject(j);
+                            int id = label.getInt("qn");
+                            boolean available = id == result.current;
+                            for(int i=0; options != null && i<options.length(); i++) available |= options.optInt(i)==id;
+                            if (available && id>0) result.qualities.put(String.valueOf(id),label.getString("desc"));
+                        }
+                        return result;
+                    }
+                }
+            }
+        }
+        throw new IOException("No AVC source");
+    }
+}

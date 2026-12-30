@@ -1,6 +1,15 @@
 # Rust + GPUI 平板交互实验
 
-从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。实验只做 Android x86_64 平板演示，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。为了直接比较四张封面的构图，启动默认四分。
+从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。为了直接比较四张封面的构图，启动默认四分。
+
+## 0.3 匿名试播
+
+初始画面是本地静态演示。打开「我的 → 功能中心」，点击单路或双路试播，会清空当前演示墙并联网。固定选用 B 站公开房间 999，双路另加 55。房间可能停播，等待格每分钟复查。切回本地演示会释放所有试播会话。关注、历史卡片仍是本地样例。弹幕按钮仅显示演示文字。
+
+1. 点击试播格，依次验证上栏画质、刷新、移除，下栏暂停、切音、全屏。首路有声，第二路静音。对比勾选档位与平台实际返回值，平台可能回退。刷新或切档只重建目标会话。
+2. 左右两分时长按分隔线中段，向两边拖动可在 30% 到 70% 间调节。长按画面中部再跨格拖动交换。全屏后系统返回应回墙。缩减布局会提前列出将关闭的试播房间。
+3. 暂停一路后按 Home，重新进入。原来播放的一路回到直播，手动暂停一路保持暂停。若已丢失视频缓冲，暂停画面可能重新定位到当前直播帧。应用内切页保留会话，尚无三种策略选择。
+4. 用 `adb logcat -s DDMVideo:I` 对照会话、代次、首帧、矩形、实际档位、播放器标识与释放记录。不得复制包含临时播放地址的系统全量日志。
 
 ## 怎么比较
 
@@ -32,7 +41,7 @@
 
 ## 构建环境
 
-使用 Windows x64、Visual Studio C++ 构建工具、Rust MSVC 工具链与 rustfmt，加入 `x86_64-linux-android` 目标。验证环境为 Rust 1.101、JDK 21、Android SDK Platform 36、Build Tools 36.0.0、NDK 28.2.13676358。设置 `ANDROID_HOME`、`JAVA_HOME`，并让 Cargo 在 PATH 中。可通过 `ANDROID_NDK_HOME`、`CARGO_TARGET_DIR` 指定 NDK 和输出目录。
+使用 Windows x64、Visual Studio C++ 构建工具、Rust MSVC 工具链与 rustfmt，加入 `x86_64-linux-android` 和 `aarch64-linux-android` 目标。使用 Gradle 9.3.1、AGP 9.1.0 与 Media3 1.9.2，优先查找本地 android/gradlew.bat，干净检出需提供 PATH 中的 gradle.bat。验证环境为 Rust 1.101、JDK 21、Android SDK Platform 36、Build Tools 36.0.0、NDK 28.2.13676358。设置 `ANDROID_HOME`、`JAVA_HOME`，并让 Cargo 在 PATH 中。可通过 `ANDROID_NDK_HOME`、`CARGO_TARGET_DIR` 指定 NDK 和输出目录。
 
 先启动名为 `DDMonitor_Tablet_API36` 的 x86_64 AVD。验证分辨率为 2560 × 1600，密度 320。模拟器 37.2.12 的 SwiftShader Vulkan 路径曾在给对象设置调试名时崩溃，关闭对应的 wgpu 调试标志后仍有首帧停留。实测使用 Lavapipe 能正常更新画面。运行前在独立终端启动模拟器并等待系统就绪。
 
@@ -48,10 +57,18 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 .\run.cmd --gpui
 ```
 
-`run.ps1` 负责核对设备、交叉编译和安装。 `package.ps1` 将 NativeActivity 和动态库打成调试 APK 并检查签名、对齐。默认输出为 `gpui/target/apk/ddmonitor-gpui.apk`，设置了 `CARGO_TARGET_DIR` 时位于该目录的 `apk` 下。
+`run.cmd --gpui` 为指定模拟器编译、安装和启动。`run.cmd --gpui-arm64` 只构建，不自动写入真机。已授权的 ARM64 平板可通过 `powershell -File gpui/run.ps1 -Arm64 -Serial <设备序列号>` 明确指定。输出在 Cargo 目标目录的 `apk/<ABI>/ddmonitor-gpui.apk`。只用于内部验收。
 
-## 边界
+## 工程边界
 
-使用 GPUI 0.3.0 和固定版本的社区平台层 [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/tree/311927178ddaf611a997b2f0db39483d9f093350)。`src/viewer.rs` 处理视图、触摸和闲置计时，`src/layout.rs` 统一布局几何，`src/model.rs` 管理演示状态，`src/preference.rs` 读写导航样式，`src/artwork.rs` 绘制内嵌 SVG。
+- GPUI 0.3.0 和固定版本的 [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/tree/311927178ddaf611a997b2f0db39483d9f093350)。`viewer/design.rs` 和 `viewer/mine.rs` 分别负责共用控件及个人中心，`profile.rs` 与 `preference.rs` 维护页面状态与本机显示偏好。
+- `model.rs` 保留墙的操作意图，`playback.rs` 按逻辑坐标输出每路物理矩形并丢弃过期事件，`video_bridge.rs` 通过 JNI 传递变更。重绘本身不启动取流。当前试播中每个房间只开一路，代次区分重建。
+- `android/BiliSource.java` 在工作线程匿名解析 H.264，优先 HTTPS HLS，备选 FLV。`TabletActivity.java` 管理生命周期与下层媒体窗口。`VideoSession.java` 在主线程操作独立 Media3 播放器及等比 TextureView，GPUI 绘制上方控件。未做视频帧 CPU 读回。
 
-四张原创插图均为本地静态封面。APK 无联网权限，播放、音频、画质、刷新和弹幕仅改变演示状态。功能中心和插件商店在个人中心。未连接真实直播，未实现系统无障碍桥接、账号、播放状态持久化、分隔线调节或插件加载。手机、ARM、iOS 和实际多路解码性能不在本轮验证范围。
+## 本批证据与待验
+
+Android API 36 的 x86_64 平板模拟器，2560 × 1600、320 dpi、Lavapipe。N01、N02 已检查三入口、抽屉到完整关注、深浅切换、编辑、设置两次返回。V01 只验证了展示页局部字号、宽度与亮暗样例，未覆盖系统字体、软键盘、读屏和失效插件。
+
+P01、P02 和 P03 的前后台部分仅作模拟器功能验证。单路与双路都有实际视频。双路调整分隔、换位、全屏和退出时播放器标识未变。999 请求 400 时返回 250，重建目标后 55 仍保留原实例。刷新中移除后未见旧画面复活。按 Home 两路暂停，返回后重建丢失的暂停输出并保留暂停意图。日志可见音轨和互斥音量，尚未真机实听。
+
+直播窗口曾过期，已观察到回到直播边缘和再次出帧。网络、解码资源、厂商窗口合成差异仍需真机验证。平台层仍会提示找不到可选的 GpuiPlatformView 和无障碍宿主，本次视频由单独窗口承载。未验证 ARM 真机、iOS、手机、锁屏、长测、四路和热耗。保留 Flutter 并按[验收矩阵](../docs/testing/acceptance.md)继续验证，暂不开放外测。
