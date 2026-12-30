@@ -12,9 +12,11 @@ pub const QUALITY: [&str; 3] = ["原画", "720P", "480P"];
 pub enum Dock {
     Bar,
     Drawer,
+    Tabs,
 }
 
-pub const DOCKS: [(Dock, &str, &str); 2] = [
+pub const TAB_HEIGHT: f32 = 52.;
+pub const DOCKS: [(Dock, &str, &str); 3] = [
     (
         Dock::Bar,
         "贴底工具栏",
@@ -24,6 +26,11 @@ pub const DOCKS: [(Dock, &str, &str); 2] = [
         Dock::Drawer,
         "关注抽屉",
         "导航浮在画面上。点关注展开封面，选台时保留直播墙。",
+    ),
+    (
+        Dock::Tabs,
+        "顶部页签",
+        "顶部轻触切页，关注独立显示。观看时不挤占画面。",
     ),
 ];
 
@@ -127,6 +134,24 @@ impl Wall {
         } else {
             h
         }
+    }
+
+    pub fn tabs_visible(&self, visible: bool) -> bool {
+        self.dock == Dock::Tabs && !self.fullscreen && (self.page != Page::Wall || visible)
+    }
+
+    pub fn tile_top_inset(&self, first_row: bool, visible: bool) -> f32 {
+        if first_row && self.tabs_visible(visible) {
+            TAB_HEIGHT
+        } else {
+            0.
+        }
+    }
+
+    pub fn tabs_cover_point(&self, x: f32, y: f32, height: f32, visible: bool) -> bool {
+        self.tabs_visible(visible)
+            && (y < TAB_HEIGHT
+                || ((16.0..64.0).contains(&x) && (height - 87.0..height - 39.0).contains(&y)))
     }
 
     pub fn drawer_open(&self) -> bool {
@@ -298,17 +323,72 @@ mod tests {
     fn dock_switch_preserves_the_wall_and_drawer_toggles_in_place() {
         let mut w = Wall::default();
         let before = w.slots;
-        assert_eq!(DOCKS.map(|entry| entry.0), [Dock::Bar, Dock::Drawer]);
+        assert_eq!(
+            DOCKS.map(|entry| entry.0),
+            [Dock::Bar, Dock::Drawer, Dock::Tabs]
+        );
         for (dock, _, _) in DOCKS {
             w.act(Page(super::Page::Settings));
             w.act(Style(dock));
             assert_eq!(w.page, super::Page::Wall);
             w.act(Page(super::Page::Follows));
             assert_eq!(w.drawer_open(), dock == Dock::Drawer);
+            w.act(Page(super::Page::Follows));
+            assert_eq!(w.page == super::Page::Wall, dock == Dock::Drawer);
         }
-        w.act(Page(super::Page::Follows));
-        assert_eq!(w.page, super::Page::Wall);
         assert_eq!(w.slots, before);
+    }
+
+    #[test]
+    fn top_tabs_keep_the_wall_and_selection_across_rapid_page_changes() {
+        use super::Page::{Follows, Plugins, Settings, Wall as Live};
+        let mut w = Wall::default();
+        for action in [Layout(5), Select(2), Pause, Sound, Comments, Quality(0)] {
+            w.act(action);
+        }
+        let before = w.slots;
+        assert!(!w.tabs_visible(true));
+        w.act(Style(Dock::Tabs));
+        for page in [Follows, Settings, Plugins, Follows, Live] {
+            w.act(Page(page));
+            assert_eq!(w.page, page);
+            assert!(w.tabs_visible(true));
+            assert_eq!(w.tabs_visible(false), page != Live);
+            assert!(!w.drawer_open());
+            assert_eq!((w.preset, w.selected, w.slots), (5, Some(2), before));
+        }
+        for visible in [true, false] {
+            assert_eq!(w.content_height(800., visible), 800.);
+            assert_eq!(
+                w.tile_top_inset(true, visible),
+                if visible { 52. } else { 0. }
+            );
+            assert_eq!(w.tile_top_inset(false, visible), 0.);
+        }
+        w.act(Fullscreen);
+        assert!(!w.tabs_visible(true));
+        assert_eq!(w.tile_top_inset(true, true), 0.);
+        w.act(Fullscreen);
+        assert!(w.tabs_visible(true));
+        w.act(Select(8));
+        assert_eq!(w.page, Follows);
+        w.act(Room(1));
+        w.act(Place(8));
+        assert_eq!((w.page, w.selected, w.dock), (Live, Some(8), Dock::Tabs));
+    }
+
+    #[test]
+    fn dragging_skips_visible_page_tabs_and_layout_button_but_keeps_the_bottom_row() {
+        let mut w = Wall::default();
+        w.act(Style(Dock::Tabs));
+        for (x, y) in [(484., 26.), (40., 737.)] {
+            assert!(w.tabs_cover_point(x, y, 800., true));
+            assert!(!w.tabs_cover_point(x, y, 800., false));
+        }
+        assert!(!w.tabs_cover_point(484., TAB_HEIGHT, 800., true));
+        assert!(!w.tabs_cover_point(700., 737., 800., true));
+        w.act(Fullscreen);
+        assert!(!w.tabs_cover_point(484., 26., 800., true));
     }
 
     #[test]

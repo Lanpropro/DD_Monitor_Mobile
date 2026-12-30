@@ -6,6 +6,7 @@ const FILE: &str = "dock-style";
 pub fn load(dir: &Path) -> Dock {
     match fs::read(dir.join(FILE)).as_deref() {
         Ok(b"drawer") => Dock::Drawer,
+        Ok(b"tabs") => Dock::Tabs,
         _ => Dock::Bar,
     }
 }
@@ -14,6 +15,7 @@ pub fn save(dir: &Path, dock: Dock) -> io::Result<()> {
     let value = match dock {
         Dock::Bar => "bar",
         Dock::Drawer => "drawer",
+        Dock::Tabs => "tabs",
     };
     fs::create_dir_all(dir)?;
     fs::write(dir.join(FILE), value)
@@ -28,7 +30,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ddm-dock-{}", std::process::id()));
         fs::create_dir(&dir)?;
         assert_eq!(load(&dir), Dock::Bar);
-        for dock in [Dock::Drawer, Dock::Bar] {
+        for dock in [Dock::Drawer, Dock::Tabs, Dock::Bar] {
             save(&dir, dock)?;
             assert_eq!(load(&dir), dock);
         }

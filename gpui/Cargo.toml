@@ -13,6 +13,7 @@ gpui = { version = "=0.3.0", default-features = false }
 gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "311927178ddaf611a997b2f0db39483d9f093350", default-features = false }
 android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"
+jni = "0.22"
 log = "0.4"
 
 [profile.dev]
