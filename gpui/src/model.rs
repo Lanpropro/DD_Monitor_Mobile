@@ -10,26 +10,20 @@ pub const QUALITY: [&str; 3] = ["原画", "720P", "480P"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Dock {
-    Floating,
     Bar,
     Drawer,
 }
 
-pub const DOCKS: [(Dock, &str, &str); 3] = [
-    (
-        Dock::Floating,
-        "悬浮短栏",
-        "图标居中，选中时显示名称。布局入口在左下角。",
-    ),
+pub const DOCKS: [(Dock, &str, &str); 2] = [
     (
         Dock::Bar,
         "贴底工具栏",
-        "给导航单独留一行，直接查看布局和画面数量。",
+        "底栏独占一行，显示布局和画面数量。点关注进入独立页面。",
     ),
     (
         Dock::Drawer,
         "关注抽屉",
-        "点关注展开封面，选台时保留直播墙。",
+        "导航浮在画面上。点关注展开封面，选台时保留直播墙。",
     ),
 ];
 
@@ -116,7 +110,7 @@ impl Default for Wall {
         Self {
             page: Page::Wall,
             overlay: None,
-            dock: Dock::Floating,
+            dock: Dock::Bar,
             preset: 3,
             slots,
             selected: Some(0),
@@ -290,11 +284,13 @@ mod tests {
     #[test]
     fn only_a_visible_toolbar_reserves_wall_space() {
         let mut w = Wall::default();
-        assert_eq!(w.content_height(800., true), 800.);
-        w.act(Style(Dock::Bar));
+        assert_eq!(w.dock, Dock::Bar);
         assert_eq!(w.content_height(800., true), 709.);
         assert_eq!(w.content_height(800., false), 800.);
         w.act(Fullscreen);
+        assert_eq!(w.content_height(800., true), 800.);
+        w.act(Fullscreen);
+        w.act(Style(Dock::Drawer));
         assert_eq!(w.content_height(800., true), 800.);
     }
 
@@ -302,6 +298,7 @@ mod tests {
     fn dock_switch_preserves_the_wall_and_drawer_toggles_in_place() {
         let mut w = Wall::default();
         let before = w.slots;
+        assert_eq!(DOCKS.map(|entry| entry.0), [Dock::Bar, Dock::Drawer]);
         for (dock, _, _) in DOCKS {
             w.act(Page(super::Page::Settings));
             w.act(Style(dock));

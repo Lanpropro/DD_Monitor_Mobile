@@ -1,6 +1,6 @@
 # DD Monitor Mobile
 
-平板实验入口为 `run.cmd --gpui`，可独立试用三种底部导航。详见 [Rust + GPUI 平板交互实验](gpui/README.md)。
+平板实验入口为 `run.cmd --gpui`，可选择贴底工具栏或关注抽屉，重启后保留选择。详见 [Rust + GPUI 平板交互实验](gpui/README.md)。
 
 Android 与 iOS 共用 Dart 界面、布局、关注状态与匿名 B站取流逻辑。
 

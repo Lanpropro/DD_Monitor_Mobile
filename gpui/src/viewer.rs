@@ -1,3 +1,4 @@
+use crate::preference;
 use crate::{
     artwork::{icon, picture},
     layout::{cells, Rect, PRESETS},
@@ -5,7 +6,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_mobile::android::jni;
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
@@ -17,9 +18,12 @@ fn android_main(app: android_activity::AndroidApp) {
     jni::install_panic_hook();
     let _platform = jni::init_platform(&app);
     let shared = jni::shared_platform().expect("Android platform");
-    Application::with_platform(shared.into_rc()).run(|cx| {
-        cx.open_window(WindowOptions::default(), |_, cx| cx.new(Viewer::new))
-            .detach_and_log_err(cx);
+    let data_dir = app.internal_data_path();
+    Application::with_platform(shared.into_rc()).run(move |cx| {
+        cx.open_window(WindowOptions::default(), move |_, cx| {
+            cx.new(|cx| Viewer::new(data_dir, cx))
+        })
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }
@@ -73,6 +77,7 @@ fn tap(node: Div, action: Action, cx: &Context<Viewer>) -> Div {
 
 struct Viewer {
     wall: Wall,
+    data_dir: Option<PathBuf>,
     art: [Arc<RenderImage>; 4],
     visible: bool,
     idle: Option<Task<()>>,
@@ -80,9 +85,14 @@ struct Viewer {
 }
 
 impl Viewer {
-    fn new(cx: &mut Context<Self>) -> Self {
+    fn new(data_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let mut wall = Wall::default();
+        if let Some(dir) = &data_dir {
+            wall.dock = preference::load(dir);
+        }
         let mut view = Self {
-            wall: Wall::default(),
+            wall,
+            data_dir,
             art: [
                 picture(include_bytes!("../assets/coast.svg")),
                 picture(include_bytes!("../assets/city.svg")),
@@ -118,6 +128,11 @@ impl Viewer {
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.visible || matches!(action, Action::Select(i) if self.wall.slots[i].is_some()) {
             self.wall.act(action);
+            if let (Action::Style(dock), Some(dir)) = (action, &self.data_dir) {
+                if let Err(error) = preference::save(dir, dock) {
+                    log::warn!("Unable to save dock style: {error}");
+                }
+            }
         }
         log::info!(
             "tap {action:?} page={:?} layout={} selected={:?} overlay={:?} fullscreen={}",
@@ -181,16 +196,9 @@ impl Viewer {
         cx.notify();
     }
 
-    // All three experiments share the same controls, content and selected slot.
     fn dock(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        let style = self.wall.dock;
-        let bar = style == Dock::Bar;
-        let floating = style == Dock::Floating;
-        let w = match style {
-            Dock::Bar => width,
-            Dock::Drawer => 448.,
-            Dock::Floating => 284.,
-        };
+        let bar = self.wall.dock == Dock::Bar;
+        let w = if bar { width } else { 448. };
         let mut dock = at(
             (width - w) / 2.,
             height - 91.,
@@ -203,41 +211,22 @@ impl Viewer {
         .gap(px(if bar { 18. } else { 5. }))
         .bg(rgba(if bar { 0x222428ff } else { 0x181c23ed }))
         .when(bar, |e| e.pb(px(29.)).border_t_1())
-        .when(!bar, |e| {
-            e.rounded(px(if floating { 28. } else { 17. })).border_1()
-        })
+        .when(!bar, |e| e.rounded(px(17.)).border_1())
         .border_color(rgba(0xffffff38));
         for (page, title, glyph) in PAGES {
             let active = self.wall.page == page;
+            let color = if active { 0x4dd1ff } else { WHITE };
             let item = div()
-                .w(px(if bar {
-                    104.
-                } else if floating && !active {
-                    52.
-                } else {
-                    96.
-                }))
+                .w(px(if bar { 104. } else { 96. }))
                 .h(px(44.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
-                .rounded(px(if floating { 22. } else { 9. }))
-                .when(active, |e| {
-                    e.bg(rgba(if floating { 0x007eaaff } else { 0x00a1d62e }))
-                })
-                .child(icon(
-                    glyph,
-                    21.,
-                    if active && !floating { 0x4dd1ff } else { WHITE },
-                ))
-                .when(active || !floating, |e| {
-                    e.child(label(
-                        title,
-                        15.,
-                        if active && !floating { 0x4dd1ff } else { WHITE },
-                    ))
-                });
+                .rounded(px(9.))
+                .when(active, |e| e.bg(rgba(0x00a1d62e)))
+                .child(icon(glyph, 21., color))
+                .child(label(title, 15., color));
             dock = dock.child(tap(item, Action::Page(page), cx));
         }
         if bar && self.wall.page == Page::Wall {
