@@ -1,0 +1,329 @@
+use crate::layout::cells;
+
+pub const ROOMS: [(&str, &str); 4] = [
+    ("海岸放映室", "日落时分 · 灯塔与潮汐"),
+    ("夜行电台", "霓虹都市 · 深夜漫游"),
+    ("山野频道", "雪线之上 · 穿过云海"),
+    ("深空观测站", "星球轨道 · 蓝色时刻"),
+];
+pub const QUALITY: [&str; 3] = ["原画", "720P", "480P"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dock {
+    Floating,
+    Bar,
+    Drawer,
+}
+
+pub const DOCKS: [(Dock, &str, &str); 3] = [
+    (
+        Dock::Floating,
+        "悬浮短栏",
+        "图标居中，选中时显示名称。布局入口在左下角。",
+    ),
+    (
+        Dock::Bar,
+        "贴底工具栏",
+        "给导航单独留一行，直接查看布局和画面数量。",
+    ),
+    (
+        Dock::Drawer,
+        "关注抽屉",
+        "点关注展开封面，选台时保留直播墙。",
+    ),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page {
+    Wall,
+    Follows,
+    Plugins,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Overlay {
+    Layouts,
+    Place(usize),
+    Replace { room: usize, slot: usize },
+    Quality,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Page(Page),
+    Style(Dock),
+    Layouts,
+    Layout(usize),
+    Room(usize),
+    Place(usize),
+    Replace,
+    Select(usize),
+    QualityMenu,
+    Quality(usize),
+    Refresh,
+    Pause,
+    Sound,
+    Comments,
+    Fullscreen,
+    Remove,
+    HideControls,
+    Dismiss,
+    Stay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preview {
+    pub room: usize,
+    pub paused: bool,
+    pub audible: bool,
+    pub comments: bool,
+    pub quality: usize,
+    pub refreshes: usize,
+}
+
+impl Preview {
+    fn new(room: usize) -> Self {
+        Self {
+            room,
+            paused: false,
+            audible: false,
+            comments: false,
+            quality: 1,
+            refreshes: 0,
+        }
+    }
+}
+
+pub struct Wall {
+    pub page: Page,
+    pub dock: Dock,
+    pub overlay: Option<Overlay>,
+    pub preset: usize,
+    pub slots: [Option<Preview>; 9],
+    pub selected: Option<usize>,
+    pub fullscreen: bool,
+    pub auto_hide: bool,
+}
+
+impl Default for Wall {
+    fn default() -> Self {
+        let mut slots = [None; 9];
+        for (i, slot) in slots.iter_mut().take(ROOMS.len()).enumerate() {
+            *slot = Some(Preview::new(i));
+        }
+        slots[0].as_mut().unwrap().audible = true;
+        Self {
+            page: Page::Wall,
+            overlay: None,
+            dock: Dock::Floating,
+            preset: 3,
+            slots,
+            selected: Some(0),
+            fullscreen: false,
+            auto_hide: true,
+        }
+    }
+}
+
+impl Wall {
+    pub fn content_height(&self, h: f32, visible: bool) -> f32 {
+        if visible && self.dock == Dock::Bar && !self.fullscreen {
+            h - 91.
+        } else {
+            h
+        }
+    }
+
+    pub fn drawer_open(&self) -> bool {
+        self.page == Page::Follows && self.dock == Dock::Drawer
+    }
+
+    fn place(&mut self, room: usize, slot: usize) {
+        self.slots[slot] = Some(Preview::new(room));
+        self.selected = Some(slot);
+        self.page = Page::Wall;
+        self.overlay = None;
+    }
+
+    pub fn swap(&mut self, from: usize, to: usize) {
+        if self.slots[from].is_some() && !self.fullscreen {
+            self.slots.swap(from, to);
+            self.selected = Some(to);
+        }
+    }
+
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Page(page) => {
+                self.page = if page == Page::Follows && self.drawer_open() {
+                    Page::Wall
+                } else {
+                    page
+                };
+            }
+            Action::Style(dock) => {
+                self.dock = dock;
+                self.page = Page::Wall;
+            }
+            Action::Layouts => self.overlay = Some(Overlay::Layouts),
+            Action::Layout(preset) => {
+                self.preset = preset;
+                let n = cells(preset).len();
+                self.slots[n..].fill(None);
+                if self.selected.is_some_and(|i| i >= n) {
+                    self.selected = self.slots.iter().position(Option::is_some);
+                }
+                self.overlay = None;
+            }
+            Action::Select(slot) => {
+                if self.slots[slot].is_some() {
+                    self.selected = Some(slot);
+                } else {
+                    self.page = Page::Follows;
+                }
+            }
+            Action::Room(room) => self.overlay = Some(Overlay::Place(room)),
+            Action::Place(slot) => {
+                if let Some(Overlay::Place(room)) = self.overlay {
+                    if self.slots[slot].is_some() {
+                        self.overlay = Some(Overlay::Replace { room, slot });
+                    } else {
+                        self.place(room, slot);
+                    }
+                }
+            }
+            Action::Replace => {
+                if let Some(Overlay::Replace { room, slot }) = self.overlay {
+                    self.place(room, slot);
+                }
+            }
+            Action::HideControls => self.auto_hide = !self.auto_hide,
+            Action::Dismiss => self.overlay = None,
+            Action::Stay => (),
+            control => {
+                let Some(i) = self.selected else { return };
+                let Some(p) = self.slots[i].as_mut() else {
+                    return;
+                };
+                match control {
+                    Action::Pause => p.paused = !p.paused,
+                    Action::Sound => {
+                        let enable = !p.audible;
+                        for preview in self.slots.iter_mut().flatten() {
+                            preview.audible = false;
+                        }
+                        self.slots[i].as_mut().unwrap().audible = enable;
+                    }
+                    Action::QualityMenu => self.overlay = Some(Overlay::Quality),
+                    Action::Quality(q) => {
+                        p.quality = q;
+                        self.overlay = None;
+                    }
+                    Action::Refresh => p.refreshes += 1,
+                    Action::Comments => p.comments = !p.comments,
+                    Action::Fullscreen => self.fullscreen = !self.fullscreen,
+                    Action::Remove => {
+                        self.slots[i] = None;
+                        self.selected = None;
+                        self.fullscreen = false;
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+
+    #[test]
+    fn switching_quality_and_dragging_preserve_the_other_preview() {
+        let mut w = Wall::default();
+        let other = w.slots[1];
+        for action in [Pause, Comments, QualityMenu, Quality(0), Refresh] {
+            w.act(action);
+        }
+        let a = w.slots[0].unwrap();
+        assert!(a.paused && a.comments && a.audible);
+        assert_eq!((QUALITY[a.quality], a.refreshes), ("原画", 1));
+        w.swap(0, 1);
+        assert_eq!(
+            (w.slots[0], w.slots[1], w.selected),
+            (other, Some(a), Some(1))
+        );
+        w.act(Select(0));
+        w.act(Sound);
+        assert!(w.slots[0].unwrap().audible && !w.slots[1].unwrap().audible);
+    }
+
+    #[test]
+    fn empty_slot_follows_and_replacement_require_separate_taps() {
+        let mut w = Wall::default();
+        w.act(Layouts);
+        w.act(Layout(5));
+        w.act(Select(8));
+        assert_eq!(w.page, super::Page::Follows);
+        w.act(Room(2));
+        w.act(Place(8));
+        assert_eq!(w.selected, Some(8));
+        w.act(Page(super::Page::Follows));
+        w.act(Room(1));
+        w.act(Place(8));
+        w.act(Dismiss);
+        assert_eq!(w.slots[8].unwrap().room, 2);
+        w.act(Room(1));
+        w.act(Place(8));
+        w.act(Replace);
+        assert_eq!(w.slots[8].unwrap().room, 1);
+        assert_eq!(w.page, super::Page::Wall);
+        w.swap(8, 6);
+        assert!(w.slots[8].is_none());
+        w.act(Layout(0));
+        assert!(w.slots[1..].iter().all(Option::is_none));
+        assert_eq!(w.selected, Some(0));
+    }
+
+    #[test]
+    fn only_a_visible_toolbar_reserves_wall_space() {
+        let mut w = Wall::default();
+        assert_eq!(w.content_height(800., true), 800.);
+        w.act(Style(Dock::Bar));
+        assert_eq!(w.content_height(800., true), 709.);
+        assert_eq!(w.content_height(800., false), 800.);
+        w.act(Fullscreen);
+        assert_eq!(w.content_height(800., true), 800.);
+    }
+
+    #[test]
+    fn dock_switch_preserves_the_wall_and_drawer_toggles_in_place() {
+        let mut w = Wall::default();
+        let before = w.slots;
+        for (dock, _, _) in DOCKS {
+            w.act(Page(super::Page::Settings));
+            w.act(Style(dock));
+            assert_eq!(w.page, super::Page::Wall);
+            w.act(Page(super::Page::Follows));
+            assert_eq!(w.drawer_open(), dock == Dock::Drawer);
+        }
+        w.act(Page(super::Page::Follows));
+        assert_eq!(w.page, super::Page::Wall);
+        assert_eq!(w.slots, before);
+    }
+
+    #[test]
+    fn remove_in_fullscreen_and_restore_settings() {
+        let mut w = Wall::default();
+        w.act(Fullscreen);
+        w.act(Remove);
+        assert!(!w.fullscreen && w.selected.is_none() && w.slots[0].is_none());
+        w.act(Page(super::Page::Plugins));
+        w.act(Page(super::Page::Settings));
+        w.act(HideControls);
+        w.act(Stay);
+        assert!(!w.auto_hide);
+    }
+}

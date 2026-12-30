@@ -1,5 +1,7 @@
 # DD Monitor Mobile
 
+平板实验入口为 `run.cmd --gpui`，可独立试用三种底部导航。详见 [Rust + GPUI 平板交互实验](gpui/README.md)。
+
 Android 与 iOS 共用 Dart 界面、布局、关注状态与匿名 B站取流逻辑。
 
 独立仓库：https://github.com/Lanpropro/DD_Monitor_Mobile
