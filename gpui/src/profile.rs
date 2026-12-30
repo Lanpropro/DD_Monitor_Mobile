@@ -1,0 +1,188 @@
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Section {
+    #[default]
+    Home,
+    History,
+    Groups,
+    Sets,
+    Monitor,
+    Tools,
+    Store,
+    Accounts,
+    Sync,
+    Settings,
+    Gallery,
+}
+pub const MENU: &[(Section, &str, &str)] = &[
+    (Section::Home, "常用功能", "plugins"),
+    (Section::History, "历史记录", "history"),
+    (Section::Sets, "直播间组合", "layout"),
+    (Section::Groups, "主播分组", "folder"),
+    (Section::Monitor, "主播监控", "pulse"),
+    (Section::Tools, "功能中心", "wall"),
+    (Section::Store, "插件商店", "bag"),
+    (Section::Accounts, "账号管理", "person"),
+    (Section::Sync, "数据同步", "refresh"),
+    (Section::Settings, "设置", "settings"),
+];
+pub const SETTINGS: [&str; 9] = [
+    "账号与隐私",
+    "数据与同步",
+    "播放与画质",
+    "直播墙与布局",
+    "声音与弹幕",
+    "关注与监控",
+    "外观与导航",
+    "手势与触觉",
+    "更新与诊断",
+];
+pub const MODULES: [&str; 3] = ["最近观看", "直播间组合", "经常观看"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edit {
+    Open(Section),
+    Detail(usize),
+    Back,
+    Customize,
+    Move(usize),
+    Toggle(usize),
+    Apply,
+    Light,
+    Labels,
+    Order,
+    Timeout,
+    Reduced,
+    Sample,
+    SampleSize,
+    SampleWidth,
+    SampleBackground,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Preferences {
+    pub light: bool,
+    pub labels: bool,
+    pub reverse: bool,
+    pub timeout: u64,
+    pub reduced: bool,
+    pub order: [usize; 3],
+    pub shown: [bool; 3],
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            light: false,
+            labels: true,
+            reverse: false,
+            timeout: 5,
+            reduced: false,
+            order: [0, 1, 2],
+            shown: [true; 3],
+        }
+    }
+}
+#[derive(Default)]
+pub struct Profile {
+    pub section: Section,
+    pub detail: Option<usize>,
+    pub prefs: Preferences,
+    pub draft: Option<Preferences>,
+    pub sample: bool,
+    pub large: bool,
+    pub narrow: bool,
+    pub bright: bool,
+}
+impl Profile {
+    pub fn edit(&mut self, action: Edit) {
+        use Edit::*;
+        match action {
+            Open(s) => {
+                self.section = s;
+                self.detail = None;
+                self.draft = None;
+            }
+            Detail(i) => {
+                self.section = Section::Settings;
+                self.detail = Some(i);
+                self.draft = None;
+            }
+            Back if self.draft.is_some() => self.draft = None,
+            Back if self.detail.is_some() => self.detail = None,
+            Back => self.section = Section::Home,
+            Customize => self.draft = Some(self.prefs),
+            Move(i) => {
+                if let Some(p) = &mut self.draft {
+                    p.order.swap(i, (i + 2) % 3)
+                }
+            }
+            Toggle(i) => {
+                if let Some(p) = &mut self.draft {
+                    p.shown[i] = !p.shown[i]
+                }
+            }
+            Apply => {
+                if let Some(p) = self.draft.take() {
+                    self.prefs = p
+                }
+            }
+            Light => self.prefs.light = !self.prefs.light,
+            Labels => self.prefs.labels = !self.prefs.labels,
+            Order => self.prefs.reverse = !self.prefs.reverse,
+            Timeout => {
+                self.prefs.timeout = match self.prefs.timeout {
+                    5 => 10,
+                    10 => 15,
+                    _ => 5,
+                }
+            }
+            Reduced => self.prefs.reduced = !self.prefs.reduced,
+            Sample => self.sample = !self.sample,
+            SampleSize => self.large = !self.large,
+            SampleWidth => self.narrow = !self.narrow,
+            SampleBackground => self.bright = !self.bright,
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn editing_is_transactional_and_navigation_preserves_settings() {
+        let mut p = Profile::default();
+        for a in [Edit::Customize, Edit::Move(1), Edit::Toggle(2), Edit::Back] {
+            p.edit(a)
+        }
+        assert_eq!(p.prefs, Preferences::default());
+        for a in [
+            Edit::Customize,
+            Edit::Move(1),
+            Edit::Toggle(2),
+            Edit::Apply,
+            Edit::Detail(6),
+            Edit::Light,
+            Edit::Back,
+        ] {
+            p.edit(a)
+        }
+        assert_eq!(p.section, Section::Settings);
+        assert_eq!(p.detail, None);
+        assert_eq!(p.prefs.order, [1, 0, 2]);
+        assert_eq!(p.prefs.shown, [true, true, false]);
+        assert!(p.prefs.light);
+        p.edit(Edit::Back);
+        assert_eq!(p.section, Section::Home);
+    }
+    #[test]
+    fn gallery_controls_do_not_change_preferences() {
+        let mut p = Profile::default();
+        for a in [
+            Edit::Sample,
+            Edit::SampleSize,
+            Edit::SampleWidth,
+            Edit::SampleBackground,
+        ] {
+            p.edit(a)
+        }
+        assert_eq!(p.prefs, Preferences::default());
+    }
+}

@@ -48,54 +48,15 @@ fn motion_enabled() -> bool {
     .unwrap_or(false)
 }
 
-const BG: u32 = 0x222428;
-const PAGE_BG: u32 = 0x33373b;
-const CARD: u32 = 0x3c4044;
-const PANEL: u32 = 0x303237;
-const WHITE: u32 = 0xf1f2f5;
-const MUTED: u32 = 0xbdc1ca;
-const BLUE: u32 = 0x00a1d6;
-const GLASS: u32 = 0x0d111776;
-const PAGES: [(Page, &str, &str); 4] = [
+mod design;
+mod mine;
+use crate::profile::Edit;
+use design::*;
+const PAGES: [(Page, &str, &str); 3] = [
     (Page::Wall, "直播墙", "wall"),
     (Page::Follows, "关注", "heart"),
-    (Page::Plugins, "插件", "plugins"),
-    (Page::Settings, "设置", "settings"),
+    (Page::Mine, "我的", "person"),
 ];
-
-fn at(x: f32, y: f32, w: f32, h: f32) -> Div {
-    div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h))
-}
-
-fn label(text: impl Into<SharedString>, size: f32, color: u32) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(size))
-        .text_color(rgb(color))
-        .whitespace_nowrap()
-        .child(text.into())
-}
-
-fn surface() -> Div {
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(9.))
-        .bg(rgba(GLASS))
-}
-
-fn tap(node: Div, action: Action, cx: &Context<Viewer>) -> Div {
-    node.on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |view, _, _, cx| {
-            cx.stop_propagation();
-            view.activate(action, cx);
-        }),
-    )
-}
 
 struct Viewer {
     wall: Wall,
@@ -112,6 +73,10 @@ impl Viewer {
         let mut wall = Wall::default();
         if let Some(dir) = &data_dir {
             wall.dock = preference::load(dir);
+            if let Some((options, auto)) = preference::read_options(dir) {
+                wall.profile.prefs = options;
+                wall.auto_hide = auto;
+            }
         }
         let mut view = Self {
             wall,
@@ -139,8 +104,11 @@ impl Viewer {
             && self.wall.overlay.is_none()
             && self.drag.is_none()
         {
+            let delay = self.wall.profile.prefs.timeout;
             self.idle = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(5)).await;
+                cx.background_executor()
+                    .timer(Duration::from_secs(delay))
+                    .await;
                 let _ = this.update(cx, |view, cx| {
                     view.visible = false;
                     cx.notify();
@@ -152,11 +120,25 @@ impl Viewer {
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.visible || matches!(action, Action::Select(i) if self.wall.slots[i].is_some()) {
             let previous = self.wall.page;
+            let old = (self.wall.profile.prefs, self.wall.auto_hide);
             self.wall.act(action);
+            if old != (self.wall.profile.prefs, self.wall.auto_hide) {
+                if let Some(dir) = &self.data_dir {
+                    if let Err(e) =
+                        preference::save_options(dir, self.wall.profile.prefs, self.wall.auto_hide)
+                    {
+                        log::warn!("display settings: {e}")
+                    }
+                }
+            }
             if self.wall.page != previous {
                 self.animate_switch = false;
             }
-            if action == Action::HideControls {
+            if matches!(
+                action,
+                Action::HideControls
+                    | Action::Profile(Edit::Sample | Edit::Light | Edit::Reduced | Edit::Labels)
+            ) {
                 self.animate_switch = true;
             }
             if self.animate_switch
@@ -164,7 +146,7 @@ impl Viewer {
                     && self.wall.page != previous
                     && self.wall.page != Page::Wall)
             {
-                cx.set_reduce_motion(!motion_enabled());
+                cx.set_reduce_motion(self.wall.profile.prefs.reduced || !motion_enabled());
             }
             if let (Action::Style(dock), Some(dir)) = (action, &self.data_dir) {
                 if let Err(error) = preference::save(dir, dock) {
@@ -241,27 +223,51 @@ impl Viewer {
         cx.notify();
     }
 
+    fn pages(&self) -> [(Page, &'static str, &'static str); 3] {
+        let mut pages = PAGES;
+        if self.wall.profile.prefs.reverse {
+            pages.swap(0, 1);
+        }
+        pages
+    }
+
     fn top_tabs(&self, width: f32, cx: &Context<Self>) -> Div {
         let on_wall = self.wall.page == Page::Wall;
+        let theme = Theme::new(self.wall.profile.prefs.light);
         let mut tabs = at(0., 0., width, TAB_HEIGHT)
             .occlude()
             .flex()
             .items_center()
             .justify_center()
-            .when(!on_wall, |e| e.bg(rgb(PAGE_BG)));
-        for (page, title, _) in PAGES {
+            .when(!on_wall, |e| e.bg(rgb(theme.rail)));
+        for (page, title, glyph) in self.pages() {
             let active = page == self.wall.page;
-            let item = label(title, 15., if active { WHITE } else { 0xd6dae0 })
-                .relative()
-                .w(px(104.))
-                .h(px(TAB_HEIGHT))
-                .when(active, |item| {
-                    item.font_weight(FontWeight::SEMIBOLD).child(
-                        at(36., TAB_HEIGHT - 6., 32., 3.)
-                            .rounded_full()
-                            .bg(rgb(BLUE)),
-                    )
-                });
+            let color = if on_wall {
+                WHITE
+            } else if active {
+                theme.text
+            } else {
+                theme.muted
+            };
+            let item = if self.wall.profile.prefs.labels {
+                label(title, 15., color)
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(glyph, 21., color))
+            }
+            .relative()
+            .w(px(104.))
+            .h(px(TAB_HEIGHT))
+            .when(active, |item| {
+                item.font_weight(FontWeight::SEMIBOLD).child(
+                    at(36., TAB_HEIGHT - 6., 32., 3.)
+                        .rounded_full()
+                        .bg(rgb(BLUE)),
+                )
+            });
             tabs = tabs.child(tap(item, Action::Page(page), cx));
         }
         at(0., 0., width, TAB_HEIGHT)
@@ -277,7 +283,8 @@ impl Viewer {
 
     fn dock(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let bar = self.wall.dock == Dock::Bar;
-        let w = if bar { width } else { 448. };
+        let t = Theme::new(self.wall.profile.prefs.light);
+        let w = if bar { width } else { 330. };
         let mut dock = at(
             (width - w) / 2.,
             height - 91.,
@@ -288,13 +295,23 @@ impl Viewer {
         .justify_center()
         .items_center()
         .gap(px(if bar { 18. } else { 5. }))
-        .bg(rgba(if bar { 0x222428ff } else { 0x181c23ed }))
+        .bg(if bar { rgb(t.rail) } else { rgba(0x181c23ed) })
         .when(bar, |e| e.pb(px(29.)).border_t_1())
         .when(!bar, |e| e.rounded(px(17.)).border_1())
         .border_color(rgba(0xffffff38));
-        for (page, title, glyph) in PAGES {
+        for (page, title, glyph) in self.pages() {
             let active = self.wall.page == page;
-            let color = if active { 0x4dd1ff } else { WHITE };
+            let color = if bar {
+                if active {
+                    t.accent
+                } else {
+                    t.text
+                }
+            } else if active {
+                0x4dd1ff
+            } else {
+                WHITE
+            };
             let item = div()
                 .w(px(if bar { 104. } else { 96. }))
                 .h(px(44.))
@@ -305,7 +322,9 @@ impl Viewer {
                 .rounded(px(9.))
                 .when(active, |e| e.bg(rgba(0x00a1d62e)))
                 .child(icon(glyph, 21., color))
-                .child(label(title, 15., color));
+                .when(self.wall.profile.prefs.labels, |e| {
+                    e.child(label(title, 15., color))
+                });
             dock = dock.child(tap(item, Action::Page(page), cx));
         }
         if bar && self.wall.page == Page::Wall {
@@ -317,9 +336,9 @@ impl Viewer {
                         .flex()
                         .items_center()
                         .gap(px(10.))
-                        .child(icon("layout", 21., WHITE))
-                        .child(label(name, 15., WHITE))
-                        .child(icon("down", 14., MUTED)),
+                        .child(icon("layout", 21., t.text))
+                        .child(label(name, 15., t.text))
+                        .child(icon("down", 14., t.muted)),
                     Action::Layouts,
                     cx,
                 ))
@@ -330,7 +349,7 @@ impl Viewer {
                         .justify_end()
                         .gap(px(10.))
                         .child(div().size(px(7.)).rounded_full().bg(rgb(BLUE)))
-                        .child(label(format!("{used} 路画面   ·   演示"), 14., MUTED)),
+                        .child(label(format!("{used} 路画面   ·   演示"), 14., t.muted)),
                 );
         }
         tap(dock, Action::Stay, cx)
@@ -352,7 +371,11 @@ impl Viewer {
                     .items_center()
                     .gap(px(12.))
                     .child(label("我的关注", 18., WHITE).font_weight(FontWeight::SEMIBOLD))
-                    .child(label("4 个演示房间", 14., MUTED))
+                    .child(tap(
+                        label("查看全部 ›", 15., 0x4dd1ff).h(px(48.)).px(px(10.)),
+                        Action::AllFollows,
+                        cx,
+                    ))
                     .child(div().flex_1())
                     .child(tap(
                         div()
@@ -621,63 +644,25 @@ impl Viewer {
         wall
     }
 
-    fn hide_switch(&self) -> Div {
-        // Match the Qt 44 × 26 switch. The whole settings row is tappable.
-        let on = self.wall.auto_hide;
-        let thumb = div()
-            .absolute()
-            .top(px(2.))
-            .size(px(18.))
-            .rounded_full()
-            .bg(rgb(0xffffff));
-        let thumb = if self.animate_switch {
-            thumb
-                .with_animation(
-                    if on { "hide-on" } else { "hide-off" },
-                    Animation::new(Duration::from_millis(250)),
-                    move |thumb, t| {
-                        let u = 1. - t;
-                        let progress = 1. - u * u * (1. - 1.9 * t);
-                        thumb.left(px(2. + 20. * if on { progress } else { 1. - progress }))
-                    },
-                )
-                .into_any_element()
-        } else {
-            thumb.left(px(if on { 22. } else { 2. })).into_any_element()
-        };
-        div().relative().w(px(44.)).h(px(26.)).child(
-            at(1., 2., 42., 22.)
-                .rounded_full()
-                .bg(rgb(if on { BLUE } else { 0x43444b }))
-                .child(thumb)
-                .when(!on, |track| {
-                    track.child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(rgba(0xffffff1f)),
-                    )
-                }),
-        )
-    }
-
     fn page(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
+        if self.wall.page == Page::Mine {
+            return self.mine(w, h, cx);
+        }
+        let t = Theme::new(self.wall.profile.prefs.light);
         let title = PAGES.iter().find(|p| p.0 == self.wall.page).unwrap().1;
         let tabs = self.wall.dock == Dock::Tabs;
         let bottom = if tabs { 48. } else { 128. };
         let width = (w - 88.).min((h - 82. - bottom) * 16. / 9.).min(1080.);
         let x = (w - width) / 2.;
-        let mut page = div().size_full().bg(rgb(PAGE_BG));
+        let mut page = div().size_full().bg(rgb(t.bg));
         if !tabs {
             page = page.child(
                 at(x, 22., width, 54.)
                     .flex()
                     .items_center()
                     .gap(px(16.))
-                    .child(label(title, 20., WHITE).font_weight(FontWeight::BOLD))
-                    .child(label("本地演示", 14., MUTED)),
+                    .child(label(title, 20., t.text).font_weight(FontWeight::BOLD))
+                    .child(label("本地演示", 14., t.muted)),
             );
         }
         if self.wall.page == Page::Follows {
@@ -693,75 +678,6 @@ impl Viewer {
                     cx,
                 ));
             }
-        } else {
-            let setting = self.wall.page == Page::Settings;
-            let (name, hint, state) = if setting {
-                (
-                    "自动收起控制条和导航",
-                    "直播墙闲置 5 秒后隐藏，轻触画面唤回",
-                    self.hide_switch(),
-                )
-            } else {
-                (
-                    "哔哩哔哩",
-                    "本次只验证平板界面，尚未连接直播源",
-                    label("未接入", 15., MUTED),
-                )
-            };
-            let row = at(x, 82., width, 98.)
-                .rounded(px(12.))
-                .bg(rgb(CARD))
-                .px(px(24.))
-                .flex()
-                .items_center()
-                .gap(px(20.))
-                .child(icon(
-                    if setting { "settings" } else { "plugins" },
-                    28.,
-                    WHITE,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(6.))
-                        .flex_1()
-                        .child(label(name, 15., WHITE).font_weight(FontWeight::SEMIBOLD))
-                        .child(label(hint, 13., MUTED)),
-                )
-                .child(state);
-            if setting {
-                page = page.child(
-                    at(x, 208., width, 36.)
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .child(label("导航样式", 18., WHITE).font_weight(FontWeight::SEMIBOLD))
-                        .child(label("选择后返回直播墙，下次启动沿用", 13., MUTED)),
-                );
-                for (i, (dock, title, hint)) in DOCKS.iter().enumerate() {
-                    let active = self.wall.dock == *dock;
-                    let option = at(x, 256. + i as f32 * 88., width, 76.)
-                        .bg(rgb(CARD))
-                        .rounded(px(12.))
-                        .flex()
-                        .items_center()
-                        .px(px(24.))
-                        .gap(px(14.))
-                        .when(active, |e| e.border_1().border_color(rgb(BLUE)))
-                        .child(label(*title, 15., WHITE).font_weight(FontWeight::SEMIBOLD))
-                        .child(label(*hint, 13., MUTED))
-                        .child(div().flex_1())
-                        .when(active, |e| e.child(icon("check", 20., BLUE)));
-                    page = page.child(tap(option, Action::Style(*dock), cx));
-                }
-            }
-            page = page.child(if setting {
-                tap(row, Action::HideControls, cx)
-            } else {
-                row
-            });
         }
         page
     }
@@ -995,6 +911,14 @@ impl Render for Viewer {
             .font_family("Noto Sans CJK SC")
             .text_color(rgb(WHITE))
             .child(body)
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape"
+                    && (v.wall.page != Page::Wall || v.wall.overlay.is_some() || v.wall.fullscreen)
+                {
+                    cx.stop_propagation();
+                    v.activate(Action::Back, cx);
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.activate(Action::Stay, cx)),

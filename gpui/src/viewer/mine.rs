@@ -1,0 +1,485 @@
+use super::*;
+use crate::profile::{Section, MENU, MODULES, SETTINGS};
+use Edit::*;
+
+impl Viewer {
+    pub(super) fn mine(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
+        let p = &self.wall.profile;
+        let t = Theme::new(p.prefs.light);
+        let top = if self.wall.dock == Dock::Tabs {
+            TAB_HEIGHT
+        } else {
+            0.
+        };
+        let height = h
+            - top
+            - if self.wall.dock == Dock::Tabs {
+                26.
+            } else {
+                96.
+            };
+        let side = (w * 0.25).clamp(212., 360.);
+        let width = w - side;
+        let mut menu = div().flex().flex_col().w_full();
+        for (i, &(key, title, glyph)) in MENU.iter().enumerate() {
+            if let Some(name) = match i {
+                1 => Some("我的内容"),
+                5 => Some("扩展功能"),
+                7 => Some("更多服务"),
+                _ => None,
+            } {
+                menu = menu.child(
+                    label(name, 12., t.muted)
+                        .h(px(27.))
+                        .pl(px(20.))
+                        .justify_start()
+                        .flex_shrink_0(),
+                );
+            }
+            let active = key == p.section;
+            let item = t
+                .row()
+                .h(px(48.))
+                .bg(rgb(if active { t.selected } else { t.rail }))
+                .border_l(px(3.))
+                .border_color(rgb(if active { BLUE } else { t.rail }))
+                .child(icon(
+                    glyph,
+                    19.,
+                    if i >= 7 {
+                        if p.prefs.light {
+                            0xb93b66
+                        } else {
+                            0xfb90ad
+                        }
+                    } else {
+                        t.accent
+                    },
+                ))
+                .child(
+                    label(title, 15., t.text).when(active, |e| e.font_weight(FontWeight::SEMIBOLD)),
+                );
+            menu = menu.child(tap(item, Action::Profile(Open(key)), cx));
+        }
+        let sidebar = at(0., top, side, height)
+            .bg(rgb(t.rail))
+            .border_r_1()
+            .border_color(rgb(t.line))
+            .child(tap(
+                at(0., 0., side, 78.)
+                    .flex()
+                    .items_center()
+                    .px(px(20.))
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .size(px(48.))
+                            .rounded_full()
+                            .bg(rgb(t.selected))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("person", 26., t.accent)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(4.))
+                            .child(t.heading("游客"))
+                            .child(label("本机 · 开发预览", 13., t.muted)),
+                    ),
+                Action::Profile(Open(Section::Accounts)),
+                cx,
+            ))
+            .child(
+                at(0., 78., side, 36.)
+                    .flex()
+                    .items_center()
+                    .justify_around()
+                    .child(label("4 演示房间", 13., t.muted))
+                    .child(label("2 示例组合", 13., t.muted)),
+            )
+            .child(
+                at(0., 114., side, height - 114.)
+                    .id("mine-menu")
+                    .overflow_y_scroll()
+                    .child(menu),
+            );
+        let title = if p.draft.is_some() {
+            "编辑常用功能"
+        } else if let Some(i) = p.detail {
+            SETTINGS[i]
+        } else {
+            MENU.iter()
+                .find(|e| e.0 == p.section)
+                .map_or("控件展示中心", |e| e.1)
+        };
+        let mut header = at(side, top, width, 64.)
+            .flex()
+            .items_center()
+            .justify_center()
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .child(label(title, 20., t.text).font_weight(FontWeight::SEMIBOLD));
+        if p.section != Section::Home || p.draft.is_some() {
+            header = header.child(tap(
+                at(12., 6., 78., 52.)
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(icon("back", 18., t.accent))
+                    .child(label(
+                        if p.draft.is_some() {
+                            "取消"
+                        } else {
+                            "返回"
+                        },
+                        15.,
+                        t.accent,
+                    )),
+                Action::Back,
+                cx,
+            ));
+        }
+        if p.section == Section::Home {
+            let mut buttons = at(width - 160., 6., 144., 52.).flex().justify_end();
+            if p.draft.is_none() {
+                buttons = buttons.child(tap(
+                    label("外观", 15., t.accent).w(px(64.)).h(px(52.)),
+                    Action::Profile(Detail(6)),
+                    cx,
+                ));
+            }
+            header = header.child(
+                buttons.child(tap(
+                    label(
+                        if p.draft.is_some() {
+                            "保存"
+                        } else {
+                            "编辑"
+                        },
+                        15.,
+                        t.accent,
+                    )
+                    .w(px(64.))
+                    .h(px(52.)),
+                    Action::Profile(if p.draft.is_some() { Apply } else { Customize }),
+                    cx,
+                )),
+            );
+        }
+        let body = self.mine_body(width - 48., t, cx);
+        let id = SharedString::from(format!(
+            "mine-{:?}-{:?}-{}",
+            p.section,
+            p.detail,
+            p.draft.is_some()
+        ));
+        let body = at(side + 24., top + 64., width - 48., height - 64.)
+            .id(id)
+            .overflow_y_scroll()
+            .child(body);
+        div()
+            .size_full()
+            .bg(rgb(t.bg))
+            .child(sidebar)
+            .child(header)
+            .child(body)
+    }
+
+    fn mine_body(&self, w: f32, t: Theme, cx: &Context<Self>) -> Div {
+        let p = &self.wall.profile;
+        let mut body = div().flex().flex_col().w_full().py(px(16.)).gap(px(12.));
+        let row = |title: &str, detail: &str, a: Action| {
+            tap(
+                t.row()
+                    .rounded(px(10.))
+                    .child(label(title.to_owned(), 15., t.text))
+                    .child(div().flex_1())
+                    .child(label(detail.to_owned(), 13., t.muted))
+                    .child(icon("right", 16., t.muted)),
+                a,
+                cx,
+            )
+        };
+        let switch = |title: &str, on: bool, a| {
+            tap(
+                t.row()
+                    .rounded(px(10.))
+                    .child(label(title.to_owned(), 15., t.text))
+                    .child(div().flex_1())
+                    .child(toggle(on, self.animate_switch, t)),
+                a,
+                cx,
+            )
+        };
+        let note = |text: &str| {
+            div()
+                .w_full()
+                .p(px(18.))
+                .bg(rgb(t.card))
+                .rounded(px(12.))
+                .text_color(rgb(t.muted))
+                .text_size(px(15.))
+                .child(text.to_owned())
+        };
+        if let Some(draft) = p.draft {
+            for (i, &m) in draft.order.iter().enumerate() {
+                body = body.child(
+                    t.row()
+                        .rounded(px(12.))
+                        .child(label(MODULES[m], 15., t.text))
+                        .child(div().flex_1())
+                        .child(tap(
+                            label(if i == 0 { "移至末尾" } else { "上移" }, 14., t.accent)
+                                .w(px(90.))
+                                .h(px(48.)),
+                            Action::Profile(Move(i)),
+                            cx,
+                        ))
+                        .child(tap(
+                            div()
+                                .w(px(52.))
+                                .h(px(48.))
+                                .flex()
+                                .items_center()
+                                .child(toggle(draft.shown[m], false, t)),
+                            Action::Profile(Toggle(m)),
+                            cx,
+                        )),
+                );
+            }
+            return body;
+        }
+        match p.section {
+            Section::Settings => match p.detail {
+                None => {
+                    for (i, name) in SETTINGS.iter().enumerate() {
+                        let info = match i {
+                            1 => "本地",
+                            6 => DOCKS.iter().find(|d| d.0 == self.wall.dock).unwrap().1,
+                            7 if p.prefs.reduced => "减少动效",
+                            _ => "",
+                        };
+                        body = body.child(row(name, info, Action::Profile(Detail(i))));
+                    }
+                }
+                Some(6) => {
+                    body = body.child(switch("浅色外观", p.prefs.light, Action::Profile(Light)));
+                    for (d, name, _) in DOCKS {
+                        body = body.child(tap(
+                            t.row()
+                                .rounded(px(10.))
+                                .child(label(name, 15., t.text))
+                                .child(div().flex_1())
+                                .when(d == self.wall.dock, |e| {
+                                    e.child(icon("check", 20., t.accent))
+                                }),
+                            Action::Style(d),
+                            cx,
+                        ));
+                    }
+                    body = body
+                        .child(switch(
+                            "导航显示文字",
+                            p.prefs.labels,
+                            Action::Profile(Labels),
+                        ))
+                        .child(row(
+                            "调整顺序",
+                            if p.prefs.reverse {
+                                "关注 · 直播墙 · 我的"
+                            } else {
+                                "直播墙 · 关注 · 我的"
+                            },
+                            Action::Profile(Order),
+                        ))
+                        .child(switch(
+                            "闲置时收起控制条和导航",
+                            self.wall.auto_hide,
+                            Action::HideControls,
+                        ))
+                        .child(row(
+                            "收起时间",
+                            &format!("{} 秒", p.prefs.timeout),
+                            Action::Profile(Edit::Timeout),
+                        ));
+                }
+                Some(7) => {
+                    body = body.child(switch(
+                        "减少动效",
+                        p.prefs.reduced,
+                        Action::Profile(Reduced),
+                    ))
+                }
+                Some(8) => {
+                    body = body
+                        .child(note("DD Monitor · GPUI 平板开发预览"))
+                        .child(row(
+                            "控件展示中心",
+                            "开发版",
+                            Action::Profile(Open(Section::Gallery)),
+                        ))
+                }
+                _ => body = body.child(note("此分类将在对应功能接入后开放设置。")),
+            },
+            Section::Gallery => {
+                let sample = Theme::new(p.bright);
+                body = body
+                    .child(switch(
+                        "模拟浅色背景",
+                        p.bright,
+                        Action::Profile(SampleBackground),
+                    ))
+                    .child(switch("放大示例字号", p.large, Action::Profile(SampleSize)))
+                    .child(switch("模拟窄屏", p.narrow, Action::Profile(SampleWidth)))
+                    .child(
+                        div()
+                            .w(px(if p.narrow { 320. } else { w }))
+                            .p(px(16.))
+                            .bg(rgb(sample.rail))
+                            .rounded(px(12.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.))
+                            .child(label(
+                                "直播墙　 /　 关注　 /　 我的",
+                                if p.large { 21. } else { 15. },
+                                sample.text,
+                            ))
+                            .child(tap(
+                                sample
+                                    .row()
+                                    .rounded(px(8.))
+                                    .child(label(
+                                        "示例开关",
+                                        if p.large { 24. } else { 15. },
+                                        sample.text,
+                                    ))
+                                    .child(div().flex_1())
+                                    .child(toggle(p.sample, self.animate_switch, sample)),
+                                Action::Profile(Sample),
+                                cx,
+                            ))
+                            .child(tap(
+                                label(
+                                    if p.sample {
+                                        "恢复示例"
+                                    } else {
+                                        "开启示例"
+                                    },
+                                    15.,
+                                    0xffffff,
+                                )
+                                .rounded(px(8.))
+                                .h(px(48.))
+                                .bg(rgb(0x007ba8)),
+                                Action::Profile(Sample),
+                                cx,
+                            ))
+                            .child(label("禁用 · 不写入偏好", 13., sample.muted).h(px(48.))),
+                    );
+            }
+            Section::Tools => {
+                body = body
+                    .child(row(
+                        "控件展示中心",
+                        "仅开发版",
+                        Action::Profile(Open(Section::Gallery)),
+                    ))
+                    .child(row("插件商店", "", Action::Profile(Open(Section::Store))));
+            }
+            Section::Home => {
+                for m in p.prefs.order {
+                    if !p.prefs.shown[m] {
+                        continue;
+                    }
+                    let dest = match m {
+                        0 => Action::Profile(Open(Section::History)),
+                        1 => Action::Profile(Open(Section::Sets)),
+                        _ => Action::Page(Page::Follows),
+                    };
+                    body = body.child(
+                        div()
+                            .h(px(44.))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(t.heading(MODULES[m]))
+                            .child(tap(
+                                label("查看更多  ›", 14., t.muted).w(px(94.)).h(px(44.)),
+                                dest,
+                                cx,
+                            )),
+                    );
+                    let mut line = div()
+                        .flex()
+                        .gap(px(16.))
+                        .pb(px(16.))
+                        .border_b_1()
+                        .border_color(rgb(t.line));
+                    if m == 1 {
+                        for (i, name) in [(6, "主画面 + 2 小"), (3, "四分")] {
+                            line = line.child(tap(
+                                t.row()
+                                    .h(px(80.))
+                                    .w(px((w - 16.) * 0.5))
+                                    .rounded(px(12.))
+                                    .child(self.miniature(i, 74., 46., false, cx))
+                                    .child(label(name, 15., t.text)),
+                                Action::Profile(Open(Section::Sets)),
+                                cx,
+                            ));
+                        }
+                    } else {
+                        let cw = (w - 32.) / 3.;
+                        for i in 0..if m == 0 { 3 } else { 4 } {
+                            let mut card = div().flex().flex_col().gap(px(7.)).items_center();
+                            if m == 0 {
+                                card = card.w(px(cw)).items_start().child(
+                                    img(self.art[i].clone())
+                                        .w(px(cw))
+                                        .h(px(cw * 9. / 16.))
+                                        .object_fit(ObjectFit::Cover)
+                                        .rounded(px(12.)),
+                                );
+                            } else {
+                                card = card.w(px((w / 4. - 14.).min(120.))).child(
+                                    img(self.art[i].clone())
+                                        .size(px(56.))
+                                        .object_fit(ObjectFit::Cover)
+                                        .rounded_full(),
+                                );
+                            }
+                            card = card.child(label(ROOMS[i].0, 15., t.text));
+                            if m == 0 {
+                                card = card.child(label("本地演示", 13., t.muted));
+                            }
+                            line = line.child(tap(card, Action::Room(i), cx));
+                        }
+                    }
+                    body = body.child(line);
+                }
+                if !p.prefs.shown.contains(&true) {
+                    body = body.child(note("点右上角的编辑，选择常用功能。"));
+                }
+            }
+            Section::History => {
+                for (i, (name, _)) in ROOMS.iter().enumerate() {
+                    body = body.child(row(name, "演示 · 选位", Action::Room(i)))
+                }
+            }
+            Section::Sets => {
+                body = body.child(note(
+                    "示例布局不含真实房间。可在直播墙切换预设，组合保存将在后续开放。",
+                ))
+            }
+            Section::Store => body = body.child(note("暂无适配此开发版的扩展。")),
+            Section::Accounts => body = body.child(note("当前为游客。账号登录尚未接入。")),
+            _ => body = body.child(note("暂无本地数据，此功能尚未接入。")),
+        }
+        body
+    }
+}

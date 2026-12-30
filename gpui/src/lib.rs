@@ -6,5 +6,7 @@ mod layout;
 mod model;
 #[cfg(any(test, target_os = "android"))]
 mod preference;
+#[cfg(any(test, target_os = "android"))]
+mod profile;
 #[cfg(target_os = "android")]
 mod viewer;

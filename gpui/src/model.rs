@@ -1,4 +1,7 @@
-use crate::layout::cells;
+use crate::{
+    layout::cells,
+    profile::{Edit, Profile, Section},
+};
 
 pub const ROOMS: [(&str, &str); 4] = [
     ("海岸放映室", "日落时分 · 灯塔与潮汐"),
@@ -38,8 +41,7 @@ pub const DOCKS: [(Dock, &str, &str); 3] = [
 pub enum Page {
     Wall,
     Follows,
-    Plugins,
-    Settings,
+    Mine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +56,9 @@ pub enum Overlay {
 pub enum Action {
     Page(Page),
     Style(Dock),
+    Profile(Edit),
+    Back,
+    AllFollows,
     Layouts,
     Layout(usize),
     Room(usize),
@@ -98,6 +103,8 @@ impl Preview {
 
 pub struct Wall {
     pub page: Page,
+    pub profile: Profile,
+    pub all_follows: bool,
     pub dock: Dock,
     pub overlay: Option<Overlay>,
     pub preset: usize,
@@ -116,6 +123,8 @@ impl Default for Wall {
         slots[0].as_mut().unwrap().audible = true;
         Self {
             page: Page::Wall,
+            profile: Profile::default(),
+            all_follows: false,
             overlay: None,
             dock: Dock::Bar,
             preset: 3,
@@ -155,7 +164,7 @@ impl Wall {
     }
 
     pub fn drawer_open(&self) -> bool {
-        self.page == Page::Follows && self.dock == Dock::Drawer
+        self.page == Page::Follows && self.dock == Dock::Drawer && !self.all_follows
     }
 
     fn place(&mut self, room: usize, slot: usize) {
@@ -174,16 +183,33 @@ impl Wall {
 
     pub fn act(&mut self, action: Action) {
         match action {
+            Action::Profile(edit) => self.profile.edit(edit),
+            Action::AllFollows => self.all_follows = true,
+            Action::Back => {
+                if self.overlay.take().is_some() {
+                    return;
+                }
+                if self.fullscreen {
+                    self.fullscreen = false;
+                } else if self.page == Page::Mine
+                    && (self.profile.section != Section::Home || self.profile.draft.is_some())
+                {
+                    self.profile.edit(Edit::Back);
+                } else {
+                    self.page = Page::Wall;
+                    self.all_follows = false;
+                }
+            }
             Action::Page(page) => {
                 self.page = if page == Page::Follows && self.drawer_open() {
                     Page::Wall
                 } else {
                     page
                 };
+                self.all_follows = false;
             }
             Action::Style(dock) => {
                 self.dock = dock;
-                self.page = Page::Wall;
             }
             Action::Layouts => self.overlay = Some(Overlay::Layouts),
             Action::Layout(preset) => {
@@ -328,9 +354,11 @@ mod tests {
             [Dock::Bar, Dock::Drawer, Dock::Tabs]
         );
         for (dock, _, _) in DOCKS {
-            w.act(Page(super::Page::Settings));
+            w.act(Page(super::Page::Mine));
+            w.act(Profile(Edit::Detail(6)));
             w.act(Style(dock));
-            assert_eq!(w.page, super::Page::Wall);
+            assert_eq!(w.page, super::Page::Mine);
+            assert_eq!(w.profile.detail, Some(6));
             w.act(Page(super::Page::Follows));
             assert_eq!(w.drawer_open(), dock == Dock::Drawer);
             w.act(Page(super::Page::Follows));
@@ -341,7 +369,7 @@ mod tests {
 
     #[test]
     fn top_tabs_keep_the_wall_and_selection_across_rapid_page_changes() {
-        use super::Page::{Follows, Plugins, Settings, Wall as Live};
+        use super::Page::{Follows, Mine, Wall as Live};
         let mut w = Wall::default();
         for action in [Layout(5), Select(2), Pause, Sound, Comments, Quality(0)] {
             w.act(action);
@@ -349,7 +377,7 @@ mod tests {
         let before = w.slots;
         assert!(!w.tabs_visible(true));
         w.act(Style(Dock::Tabs));
-        for page in [Follows, Settings, Plugins, Follows, Live] {
+        for page in [Follows, Mine, Follows, Live] {
             w.act(Page(page));
             assert_eq!(w.page, page);
             assert!(w.tabs_visible(true));
@@ -397,8 +425,14 @@ mod tests {
         w.act(Fullscreen);
         w.act(Remove);
         assert!(!w.fullscreen && w.selected.is_none() && w.slots[0].is_none());
-        w.act(Page(super::Page::Plugins));
-        w.act(Page(super::Page::Settings));
+        w.act(Page(super::Page::Mine));
+        w.act(Profile(Edit::Detail(2)));
+        w.act(Back);
+        assert_eq!(w.profile.section, Section::Settings);
+        w.act(Back);
+        assert_eq!(w.profile.section, Section::Home);
+        w.act(Back);
+        assert_eq!(w.page, super::Page::Wall);
         w.act(HideControls);
         w.act(Stay);
         assert!(!w.auto_hide);
