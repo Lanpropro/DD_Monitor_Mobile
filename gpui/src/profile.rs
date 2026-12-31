@@ -41,6 +41,8 @@ pub const SETTINGS: [&str; 9] = [
     "手势与触觉",
     "更新与诊断",
 ];
+// Preserve detail IDs shared by shortcuts, Back, and the settings list.
+pub const SETTINGS_GROUPS: [std::ops::Range<usize>; 3] = [0..2, 2..6, 6..9];
 pub const MODULES: [&str; 3] = ["最近观看", "直播间组合", "经常观看"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -192,6 +194,18 @@ mod tests {
         assert!(p.prefs.light);
         p.edit(Edit::Back);
         assert_eq!(p.section, Section::Home);
+    }
+    #[test]
+    fn grouped_settings_cover_each_detail_once_and_keep_back_in_the_same_column() {
+        let ids: Vec<_> = SETTINGS_GROUPS.into_iter().flatten().collect();
+        assert_eq!(ids, (0..SETTINGS.len()).collect::<Vec<_>>());
+        let mut p = Profile::default();
+        for i in ids {
+            p.edit(Edit::Detail(i));
+            assert_eq!(p.detail, Some(i));
+            p.edit(Edit::Back);
+            assert_eq!((p.section, p.detail), (Section::Settings, None));
+        }
     }
     #[test]
     fn product_menu_keeps_settings_and_accounts_but_gates_developer_pages() {

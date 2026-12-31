@@ -62,6 +62,8 @@ pub(super) fn elapsed(since: u64) -> String {
         format!("{} 天", min / 1440)
     } else if min < 60 {
         format!("{min} 分钟")
+    } else if min % 60 == 0 {
+        format!("{} 小时", min / 60)
     } else {
         format!("{} 小时 {} 分", min / 60, min % 60)
     }
@@ -151,8 +153,10 @@ impl Viewer {
         let mut tag = if let Some(slot) = on_wall {
             if slot >= self.wall.capacity() {
                 "暂存中".into()
+            } else if w < 215. && view == View::Cover {
+                format!("第 {} 格", slot + 1)
             } else {
-                format!("{} · {}格", status, slot + 1)
+                format!("{} · 第 {} 格", status, slot + 1)
             }
         } else {
             status.to_string()
@@ -194,7 +198,9 @@ impl Viewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(self.avatar(r, (h * 0.42).clamp(34., 90.))),
+                        .when(h >= 120., |node| {
+                            node.child(self.avatar(r, (h * 0.38).clamp(34., 82.)))
+                        }),
                 )
             }
             let mut bottom = div()
@@ -234,15 +240,17 @@ impl Viewer {
                         .gap(px(10.))
                         .items_center()
                         .child(badge(WHITE))
-                        .child(label(
-                            if w >= 280. {
-                                identity(r)
-                            } else {
-                                "B 站".into()
-                            },
-                            12.,
-                            WHITE,
-                        )),
+                        .when(w >= 214., |b| {
+                            b.child(label(
+                                if w >= 325. || (w >= 280. && on_wall.is_none()) {
+                                    identity(r)
+                                } else {
+                                    "B 站".into()
+                                },
+                                12.,
+                                WHITE,
+                            ))
+                        }),
                 )
                 .child(bottom);
         } else if view == View::Avatar {
@@ -387,27 +395,38 @@ impl Viewer {
         } else {
             102.
         };
-        let wide = w >= 900.;
-        let pad = if wide { 32. } else { 16. };
+        let wide = w >= 880.;
+        let pad = if wide { 24. } else { 16. };
         let width = w - 2. * pad;
         let mut header = at(pad, top, width, 50.)
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(t.heading("我的关注"))
+            .child(
+                label("关注", 20., t.text)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .flex_shrink_0(),
+            )
             .child(label(format!("{}", c.entries.len()), 15., t.muted));
         let search = if f.query.is_empty() {
-            "搜索主播、房号或拼音".into()
+            if w >= 760. {
+                "搜索主播、房号或拼音"
+            } else {
+                "搜索主播"
+            }
+            .into()
         } else {
             f.query.clone()
         };
         header = header
             .child(tap(
                 div()
-                    .h(px(46.))
+                    .h(px(48.))
                     .pl(px(15.))
                     .pr(px(12.))
                     .max_w(px(390.))
+                    .min_w_0()
+                    .overflow_hidden()
                     .flex_1()
                     .flex()
                     .items_center()
@@ -423,10 +442,10 @@ impl Viewer {
                 Action::Follow(F::Prompt(Input::Search)),
                 cx,
             ))
-            .child(div().flex_1())
+            .when(w >= 854., |row| row.child(div().flex_1()))
             .child(tap(
                 surface()
-                    .size(px(46.))
+                    .size(px(48.))
                     .bg(rgb(t.card))
                     .child(icon("refresh", 19., t.text)),
                 Action::Follow(F::Refresh),
@@ -447,11 +466,16 @@ impl Viewer {
                 .child(button("多选", F::Manage, false, t, cx))
                 .child(button("直接观看", F::Prompt(Input::Direct), false, t, cx))
                 .child(tap(
-                    label("＋ 添加关注", 15., 0xffffff)
-                        .h(px(46.))
-                        .px(px(17.))
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(48.))
+                        .px(px(14.))
                         .rounded(px(10.))
-                        .bg(rgb(0x007fa9)),
+                        .bg(rgb(0x007ba8))
+                        .child(icon("add", 18., 0xffffff))
+                        .child(label("添加关注", 14., 0xffffff)),
                     Action::Follow(F::Add),
                     cx,
                 ))
@@ -466,11 +490,33 @@ impl Viewer {
             Group::Frequent => "经常观看",
             Group::Folder(i) => c.groups[i].as_str(),
         };
-        filters = filters.child(button(
-            format!("{}  ⌄", name.chars().take(8).collect::<String>()),
-            F::Open(Panel::Groups),
-            c.group != Group::All,
-            t,
+        filters = filters.child(tap(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(48.))
+                .px(px(12.))
+                .rounded(px(10.))
+                .bg(rgb(if c.group == Group::All {
+                    t.card
+                } else {
+                    t.selected
+                }))
+                .child(
+                    clipped(
+                        name.to_string(),
+                        14.,
+                        if c.group == Group::All {
+                            t.text
+                        } else {
+                            t.accent
+                        },
+                    )
+                    .max_w(px(if wide { 104. } else { 88. })),
+                )
+                .child(icon("down", 14., t.muted)),
+            Action::Follow(F::Open(Panel::Groups)),
             cx,
         ));
         let status = match c.status {
@@ -479,39 +525,73 @@ impl Viewer {
             Status::Offline => "未开播",
             Status::Unknown => "未知",
         };
+        let track = || {
+            div()
+                .flex()
+                .items_center()
+                .rounded(px(10.))
+                .bg(rgb(t.rail))
+                .px(px(3.))
+                .h(px(44.))
+        };
+        let choice = |title: &'static str, action: F, active: bool| {
+            let text = label(title, 14., if active { t.accent } else { t.muted })
+                .px(px(12.))
+                .min_w(px(52.))
+                .h(px(38.))
+                .rounded(px(8.))
+                .when(active, |a| {
+                    a.bg(rgb(t.card)).font_weight(FontWeight::SEMIBOLD)
+                });
+            tap(
+                div().h(px(48.)).flex().items_center().child(text),
+                Action::Follow(action),
+                cx,
+            )
+        };
         if wide {
+            let mut statuses = track();
             for (s, title) in [
                 (Status::All, "全部"),
                 (Status::Live, "直播中"),
                 (Status::Offline, "未开播"),
                 (Status::Unknown, "未知"),
             ] {
-                filters = filters.child(button(title, F::Status(s), s == c.status, t, cx))
+                statuses = statuses.child(choice(title, F::Status(s), s == c.status));
             }
+            filters = filters.child(statuses);
         }
-        filters = filters
-            .child(button(
-                if wide {
-                    "筛选与排序".to_string()
+        let filter = div()
+            .flex()
+            .items_center()
+            .h(px(48.))
+            .px(px(12.))
+            .gap(px(6.))
+            .child(icon(
+                "filter",
+                17.,
+                if c.platform.is_empty() {
+                    t.muted
                 } else {
-                    format!("{status} · 筛选")
+                    t.accent
                 },
-                F::Open(Panel::Filters),
-                !c.platform.is_empty(),
-                t,
-                cx,
             ))
+            .child(label(if wide { "筛选与排序" } else { status }, 14., t.text));
+        filters = filters
+            .child(tap(filter, Action::Follow(F::Open(Panel::Filters)), cx))
             .child(div().flex_1());
+        let mut views = track();
         for (v, title) in [
             (View::Cover, "大卡片"),
             (View::Compact, "紧凑"),
             (View::Avatar, "头像"),
             (View::List, "列表"),
         ] {
-            filters = filters.child(button(title, F::View(v), c.view == v, t, cx))
+            views = views.child(choice(title, F::View(v), v == c.view))
         }
+        filters = filters.child(views);
         let warning = f.unreadable || f.unsaved || !f.failed.is_empty();
-        let mut info = at(pad, top + 113., width, 42.)
+        let mut info = at(pad, top + 108., width, 44.)
             .flex()
             .items_center()
             .gap(px(12.));
@@ -537,14 +617,30 @@ impl Viewer {
                     .count()
             )
         };
-        info = info.child(label(msg, 13., if warning { 0xee9966 } else { t.muted }));
+        info = info.child(
+            clipped(
+                msg,
+                13.,
+                if warning {
+                    if self.wall.profile.prefs.light {
+                        0x9e4d1e
+                    } else {
+                        0xffb57a
+                    }
+                } else {
+                    t.muted
+                },
+            )
+            .min_w_0(),
+        );
         if warning {
             info = info.child(button("重试", F::Retry, true, t, cx))
         }
-        if !f.query.is_empty()
-            || c.status != Status::All
-            || c.group != Group::All
-            || !c.platform.is_empty()
+        if !f.visible.is_empty()
+            && (!f.query.is_empty()
+                || c.status != Status::All
+                || c.group != Group::All
+                || !c.platform.is_empty())
         {
             info = info.child(tap(
                 label("清除筛选", 14., t.accent).h(px(44.)),
@@ -558,7 +654,7 @@ impl Viewer {
             .child(header)
             .child(filters)
             .child(info);
-        let y = top + 162.;
+        let y = top + 154.;
         let height = (h - y - bottom - if f.multi { 65. } else { 0. }).max(80.);
         let ids = if f.target.is_some() {
             f.visible
@@ -577,8 +673,8 @@ impl Viewer {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap(px(16.))
-                    .child(icon("heart", 38., t.muted))
+                    .gap(px(if height < 200. { 8. } else { 16. }))
+                    .when(height >= 175., |e| e.child(icon("heart", 38., t.muted)))
                     .child(t.heading(if empty {
                         "还没有关注的主播"
                     } else {
@@ -588,7 +684,11 @@ impl Viewer {
                         if empty {
                             "用 B 站房间号或直播间链接添加，关注仅保存在本机"
                         } else {
-                            "试试其他关键词或分组，原位选人会隐藏已上墙的主播"
+                            if f.target.is_some() {
+                                "选位时会隐藏已在墙上的主播"
+                            } else {
+                                "试试其他关键词或分组"
+                            }
                         },
                         14.,
                         t.muted,
@@ -606,12 +706,14 @@ impl Viewer {
                 View::Avatar => (163., 150.),
                 View::List => (w, w),
             };
-            let cols = if c.columns == 0 {
+            let cols = if c.view == View::List {
+                1
+            } else if c.columns == 0 {
                 (width / ideal).round().max(1.) as usize
             } else {
                 c.columns.min((width / min).floor().max(1.) as usize)
             };
-            let gap = 14.;
+            let gap = 12.;
             let cw = (width + gap) / cols as f32 - gap;
             let ch = match c.view {
                 View::Cover => cw * 9. / 16.,

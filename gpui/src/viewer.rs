@@ -640,14 +640,14 @@ impl Viewer {
         .bg(if bar { rgb(t.rail) } else { rgba(0x181c23ed) })
         .when(bar, |e| e.pb(px(29.)).border_t_1())
         .when(!bar, |e| e.rounded(px(17.)).border_1())
-        .border_color(rgba(0xffffff38));
+        .border_color(if bar { rgb(t.line) } else { rgba(0xffffff38) });
         for (page, title, glyph) in self.pages() {
             let active = self.wall.page == page;
             let color = if bar {
                 if active {
                     t.accent
                 } else {
-                    t.text
+                    t.muted
                 }
             } else if active {
                 0x4dd1ff
@@ -656,13 +656,14 @@ impl Viewer {
             };
             let item = div()
                 .w(px(if bar { 104. } else { 96. }))
-                .h(px(44.))
+                .h(px(48.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
-                .rounded(px(9.))
-                .when(active, |e| e.bg(rgba(0x00a1d62e)))
+                .rounded(px(10.))
+                .when(active, |e| e.font_weight(FontWeight::SEMIBOLD))
+                .when(active && !bar, |e| e.bg(rgba(0x00a1d62e)))
                 .child(icon(glyph, 21., color))
                 .when(self.wall.profile.prefs.labels, |e| {
                     e.child(label(title, 15., color))
@@ -677,19 +678,24 @@ impl Viewer {
                 .count();
             dock = dock
                 .child(tap(
-                    at(16., 8., 222., 44.)
+                    at(16., 6., ((width - 348.) / 2. - 20.).clamp(48., 222.), 48.)
                         .flex()
                         .items_center()
                         .gap(px(10.))
                         .child(icon("layout", 21., t.text))
-                        .child(label(name, 15., t.text))
+                        .when(width >= 600., |node| {
+                            node.child(follows::clipped(name, 15., t.text).min_w_0())
+                        })
                         .child(icon("down", 14., t.muted)),
                     Action::Layouts,
                     cx,
                 ))
                 .child(
                     at(width - 180., 8., 155., 44.)
-                        .when(self.diagnostics.active() && width < 1030., |e| e.hidden())
+                        .when(
+                            width < 720. || self.diagnostics.active() && width < 1030.,
+                            |e| e.hidden(),
+                        )
                         .flex()
                         .items_center()
                         .justify_end()
@@ -699,7 +705,7 @@ impl Viewer {
                             if used == 0 {
                                 format!("{} 个空位", self.wall.capacity())
                             } else if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
-                                format!("{used} 路画面   ·   直播墙")
+                                format!("{used} / {} 路画面", self.wall.capacity())
                             } else {
                                 format!("{used} 路画面   ·   待替换")
                             },
@@ -740,34 +746,36 @@ impl Viewer {
     }
 
     fn drawer(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
         let width = (w - 60.).min(1010.);
-        let cw = (width - 68.) / 4.;
+        let count = if width >= 840. { 4 } else { 3 };
+        let cw = (width - 32. - 12. * (count - 1) as f32) / count as f32;
         let ch = cw * 9. / 16.;
         let mut sheet = at((w - width) / 2., h - ch - 190., width, ch + 84.)
-            .bg(rgba(0x1b1e24f7))
+            .bg(rgb(t.rail))
             .border_1()
-            .border_color(rgba(0xffffff36))
-            .rounded(px(19.))
+            .border_color(rgb(t.line))
+            .rounded(px(16.))
             .occlude()
             .child(
                 at(18., 8., width - 36., 40.)
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(label("我的关注", 18., WHITE).font_weight(FontWeight::SEMIBOLD))
+                    .child(label("我的关注", 18., t.text).font_weight(FontWeight::SEMIBOLD))
                     .child(tap(
-                        label("查看全部 ›", 15., 0x4dd1ff).h(px(48.)).px(px(10.)),
+                        label("查看全部 ›", 15., t.accent).h(px(48.)).px(px(10.)),
                         Action::AllFollows,
                         cx,
                     ))
                     .child(div().flex_1())
                     .child(tap(
                         div()
-                            .size(px(40.))
+                            .size(px(48.))
                             .flex()
                             .justify_center()
                             .items_center()
-                            .child(icon("close", 18., WHITE)),
+                            .child(icon("close", 18., t.text)),
                         Action::Page(Page::Wall),
                         cx,
                     )),
@@ -777,32 +785,32 @@ impl Viewer {
             .visible
             .iter()
             .copied()
-            .take(4)
+            .take(count)
             .collect::<Vec<_>>();
         if ids.is_empty() {
             sheet = sheet.child(tap(
                 at(16., 54., width - 32., ch)
                     .rounded(px(12.))
-                    .bg(rgb(PANEL))
+                    .bg(rgb(t.card))
                     .flex()
                     .justify_center()
                     .items_center()
-                    .child(label("查看全部关注或添加主播 ›", 16., WHITE)),
+                    .child(label("查看全部关注或添加主播 ›", 16., t.text)),
                 Action::AllFollows,
                 cx,
             ))
         }
         for (pos, i) in ids.into_iter().enumerate() {
-            sheet = sheet.child(at(16. + pos as f32 * (cw + 12.), 54., cw, ch).child(
-                self.follow_card(
+            sheet = sheet.child(
+                at(16. + pos as f32 * (cw + 12.), 54., cw, ch).child(self.follow_card(
                     i,
                     cw,
                     ch,
                     crate::catalog::View::Cover,
-                    Theme::new(false),
+                    t,
                     cx,
-                ),
-            ));
+                )),
+            );
         }
         tap(
             div()

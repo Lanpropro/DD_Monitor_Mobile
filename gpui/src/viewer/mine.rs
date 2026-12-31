@@ -178,30 +178,44 @@ impl Viewer {
             ));
         }
         if p.section == Section::Home {
-            let mut buttons = at(width - 160., 6., 144., 52.).flex().justify_end();
-            if p.draft.is_none() {
-                buttons = buttons.child(tap(
-                    label("外观", 15., t.accent).w(px(64.)).h(px(52.)),
-                    Action::Profile(Detail(6)),
+            let actions = if p.draft.is_some() {
+                tap(
+                    label("保存", 15., t.accent).w(px(64.)).h(px(48.)),
+                    Action::Profile(Apply),
                     cx,
-                ));
-            }
-            header = header.child(
-                buttons.child(tap(
-                    label(
-                        if p.draft.is_some() {
-                            "保存"
-                        } else {
-                            "编辑"
-                        },
-                        15.,
-                        t.accent,
+                )
+            } else {
+                let tool = |glyph: &str, edit| {
+                    tap(
+                        div()
+                            .size(px(48.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                surface()
+                                    .size(px(40.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(t.line))
+                                    .bg(rgb(t.card))
+                                    .child(icon(glyph, 20., t.text)),
+                            ),
+                        Action::Profile(edit),
+                        cx,
                     )
-                    .w(px(64.))
-                    .h(px(52.)),
-                    Action::Profile(if p.draft.is_some() { Apply } else { Customize }),
-                    cx,
-                )),
+                };
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .child(tool(if p.prefs.light { "moon" } else { "sun" }, Light))
+                    .child(tool("edit", Customize))
+            };
+            header = header.child(
+                at(width - 126., 8., 106., 48.)
+                    .flex()
+                    .justify_end()
+                    .child(actions),
             );
         }
         let body = self.mine_body(width - 48., t, cx);
@@ -411,14 +425,56 @@ impl Viewer {
         match p.section {
             Section::Settings => match p.detail {
                 None => {
-                    for (i, name) in SETTINGS.iter().enumerate() {
-                        let info = match i {
-                            1 => "本地",
-                            6 => DOCKS.iter().find(|d| d.0 == self.wall.dock).unwrap().1,
-                            7 if p.prefs.reduced => "减少动效",
-                            _ => "",
-                        };
-                        body = body.child(row(name, info, Action::Profile(Detail(i))));
+                    for group in crate::profile::SETTINGS_GROUPS {
+                        let mut card = div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .flex_shrink_0()
+                            .rounded(px(12.))
+                            .overflow_hidden()
+                            .bg(rgb(t.card));
+                        for (row_index, i) in group.enumerate() {
+                            let info = match i {
+                                0 if self.accounts.user.current.is_empty() => "游客".to_owned(),
+                                0 => "已选本机账号".to_owned(),
+                                1 => "本机文件".to_owned(),
+                                2 => self.wall.policy.mode_label().to_owned(),
+                                3 => self.wall.layouts.name(self.wall.preset).to_owned(),
+                                4 if self.wall.audio.silent => "全部静音".to_owned(),
+                                4 if self.wall.audio.exclusive => "独占声音".to_owned(),
+                                4 => "混音".to_owned(),
+                                5 if self.follows.data.settings.quiet => "已设免打扰".to_owned(),
+                                5 => format!("{} 位关注", self.follows.data.entries.len()),
+                                6 => DOCKS
+                                    .iter()
+                                    .find(|d| d.0 == self.wall.dock)
+                                    .unwrap()
+                                    .1
+                                    .to_owned(),
+                                7 if p.prefs.reduced => "减少动效".to_owned(),
+                                7 => "手势绑定".to_owned(),
+                                8 => env!("CARGO_PKG_VERSION").to_owned(),
+                                _ => unreachable!(),
+                            };
+                            if row_index > 0 {
+                                card = card.child(
+                                    div().ml(px(18.)).h(px(1.)).flex_shrink_0().bg(rgb(t.line)),
+                                );
+                            }
+                            let item = t
+                                .row()
+                                .bg(rgba(0x00000000))
+                                .child(label(SETTINGS[i], 15., t.text).flex_shrink_0())
+                                .child(div().flex_1())
+                                .child(
+                                    super::follows::clipped(info, 13., t.muted)
+                                        .max_w(px((w - 212.).max(80.))),
+                                )
+                                .child(icon("right", 16., t.muted));
+                            card = card.child(tap(item, Action::Profile(Detail(i)), cx));
+                        }
+                        body = body.child(card);
                     }
                 }
                 Some(0) => {
@@ -671,7 +727,15 @@ impl Viewer {
                             .justify_between()
                             .child(t.heading(MODULES[m]))
                             .child(tap(
-                                label("查看更多  ›", 14., t.muted).w(px(94.)).h(px(44.)),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .justify_end()
+                                    .w(px(94.))
+                                    .h(px(48.))
+                                    .child(label("查看更多", 14., t.muted))
+                                    .child(icon("right", 14., t.muted)),
                                 dest,
                                 cx,
                             )),
@@ -700,10 +764,33 @@ impl Viewer {
                                 .items_center()
                                 .w(px((w / 5. - 14.).clamp(84., 120.)))
                                 .flex_shrink_0()
-                                .child(self.avatar(&e.room, 56.))
+                                .child(
+                                    div()
+                                        .relative()
+                                        .size(px(56.))
+                                        .child(self.avatar(&e.room, 56.))
+                                        .when(
+                                            e.room.live == Some(true)
+                                                && !self.follows.failed.contains(&e.room.id),
+                                            |d| {
+                                                d.child(
+                                                    div()
+                                                        .absolute()
+                                                        .right_0()
+                                                        .bottom(px(1.))
+                                                        .size(px(14.))
+                                                        .rounded_full()
+                                                        .border_2()
+                                                        .border_color(rgb(t.bg))
+                                                        .bg(rgb(0xfb7299)),
+                                                )
+                                            },
+                                        ),
+                                )
                                 .child(
                                     super::follows::clipped(e.room.name.clone(), 14., t.text)
-                                        .w_full(),
+                                        .w_full()
+                                        .text_center(),
                                 );
                             line = line.child(tap(card, Action::Follow(F::Pick(*i)), cx));
                         }
@@ -731,7 +818,7 @@ impl Viewer {
                             ));
                         }
                     } else {
-                        let cw = ((w - 32.) / 3.).clamp(160., 300.);
+                        let cw = ((w - 32.) / 3.35).clamp(160., 300.);
                         for visit in self.follows.data.history.recent.iter().take(12) {
                             line = line.child(self.recent_card(visit, cw, t, cx));
                         }
@@ -759,7 +846,7 @@ impl Viewer {
                     body = body.child(line.id(("mine-section", m)).overflow_x_scroll());
                 }
                 if !p.prefs.shown.contains(&true) {
-                    body = body.child(note("点右上角的编辑，选择常用功能。"));
+                    body = body.child(note("点右上角的铅笔图标，选择常用功能。"));
                 }
             }
             Section::Groups => {

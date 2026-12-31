@@ -31,6 +31,11 @@ pub fn icon(name: &str, size: f32, color: u32) -> impl IntoElement {
         "refresh" => "M20 10a8.5 8.5 0 1 0-1 7 M20 4v6h-6",
         "close" => "M5 5l14 14M19 5 5 19",
         "down" => "M5 9l7 7 7-7",
+        "edit" => "M5 15L17 3l4 4-12 12-5 1zM14 6l4 4",
+        "moon" => "M20.5 14.4A9 9 0 0 1 9.6 3.5a9 9 0 1 0 10.9 10.9Z",
+        "sun" => "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+        "filter" => "M3 6h7m4 0h7M3 12h2m4 0h12M3 18h11m4 0h3M14 6a2 2 0 1 0-4 0 2 2 0 0 0 4 0M9 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0M18 18a2 2 0 1 0-4 0 2 2 0 0 0 4 0",
+        "add" => "M4 12h16M12 4v16",
         "check" => "M4 12l5 5L20 6",
         _ => unreachable!(),
     };
