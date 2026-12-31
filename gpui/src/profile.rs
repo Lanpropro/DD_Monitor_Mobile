@@ -51,6 +51,7 @@ pub enum Edit {
     Labels,
     Order,
     Timeout,
+    AutoPicture,
     Reduced,
     Sample,
     SampleSize,
@@ -65,6 +66,7 @@ pub struct Preferences {
     pub reverse: bool,
     pub timeout: u64,
     pub reduced: bool,
+    pub auto_picture: bool,
     pub order: [usize; 3],
     pub shown: [bool; 3],
 }
@@ -76,6 +78,7 @@ impl Default for Preferences {
             reverse: false,
             timeout: 5,
             reduced: false,
+            auto_picture: false,
             order: [0, 1, 2],
             shown: [true; 3],
         }
@@ -136,6 +139,7 @@ impl Profile {
                 }
             }
             Reduced => self.prefs.reduced = !self.prefs.reduced,
+            AutoPicture => self.prefs.auto_picture = !self.prefs.auto_picture,
             Sample => self.sample = !self.sample,
             SampleSize => self.large = !self.large,
             SampleWidth => self.narrow = !self.narrow,

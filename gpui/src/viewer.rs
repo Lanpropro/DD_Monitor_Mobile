@@ -93,6 +93,7 @@ struct Viewer {
     columns: Cell<usize>,
     anchor: Cell<Option<usize>>,
     last_output: String,
+    in_picture: bool,
     data_dir: Option<PathBuf>,
     art: [Arc<RenderImage>; 4],
     visible: bool,
@@ -167,6 +168,14 @@ impl Viewer {
                                 if view.wall.overlay == Some(Overlay::Follow) {
                                     view.wake(cx)
                                 }
+                            } else if data == "picture:enter" || data == "picture:exit" {
+                                view.in_picture = data == "picture:enter";
+                                view.cancel_gesture();
+                                if !view.in_picture {
+                                    // Reapply changes such as loss of audio focus during PiP.
+                                    view.last_output.clear();
+                                    view.wake(cx);
+                                }
                             } else if data == "foreground" {
                                 view.follows.foreground = true;
                                 view.verify_next();
@@ -223,6 +232,7 @@ impl Viewer {
         .detach();
         let mut view = Self {
             last_output: String::new(),
+            in_picture: false,
             accounts: Default::default(),
             transfer: Default::default(),
             combos: Default::default(),
@@ -977,7 +987,7 @@ impl Viewer {
                         );
                     }
                 }
-                let hint = self.wall.status[p.room].hint();
+                let hint = self.wall.status[p.room].tile_hint(p.paused);
                 if !hint.is_empty() {
                     tile = tile.child(
                         div()
@@ -1564,7 +1574,24 @@ impl Render for Viewer {
         let size = window.viewport_size();
         let w = f32::from(size.width);
         let h = f32::from(size.height);
-        if w > 0. && h > 0. {
+        if self.in_picture {
+            // Android owns the selected TextureView during PiP. Do not let its
+            // small window change the room grid, rotation or gesture bindings.
+            let hint = self
+                .wall
+                .selected
+                .and_then(|slot| self.wall.slots[slot])
+                .map(|p| self.wall.status[p.room].hint())
+                .unwrap_or_default();
+            let mini = div().size_full().flex().justify_center().items_center();
+            if !hint.is_empty() {
+                return mini
+                    .bg(rgb(0x101114))
+                    .child(label(hint.to_owned(), 12., WHITE));
+            }
+            return mini.child(at(0., 0., 1., 1.).bg(rgb(0x101114)));
+        }
+        if w > 0. && h > 0. && self.follows.foreground {
             self.sync_orientation(h > w, cx);
         }
         if let Some(i) = self.follows.scroll_to.take() {
@@ -1579,7 +1606,7 @@ impl Render for Viewer {
             item["floating"] =
                 serde_json::json!(self.chat.target.is_some_and(|id| item["chatRoom"] == id));
         }
-        let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"outputs":outputs,"chat":{"filter":self.chat.prefs.filter,"scroll":self.chat.prefs.scroll}}).to_string();
+        let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"picture":self.wall.picture_target().unwrap_or_default(),"outputs":outputs,"chat":{"filter":self.chat.prefs.filter,"scroll":self.chat.prefs.scroll}}).to_string();
         if snapshot != self.last_output {
             if let Err(e) = crate::video_bridge::apply(&snapshot) {
                 log::error!("Video output: {e}");

@@ -19,6 +19,14 @@ impl Status {
             .find(|q| q.0 == self.current)
             .map_or("画质", |q| q.1.as_str())
     }
+    // Only one centred message fits in a tile. Recovery waits for explicit play.
+    pub fn tile_hint(&self, paused: bool) -> &str {
+        if paused {
+            ""
+        } else {
+            self.hint()
+        }
+    }
     pub fn hint(&self) -> &str {
         match self.state.as_str() {
             "frame" => "",
@@ -77,6 +85,18 @@ impl Wall {
         true
     }
 
+    // The operating system may keep one explicitly selected, visible stream.
+    // This never changes the wall selection or any user's pause/mix preferences.
+    pub fn picture_target(&self) -> Option<usize> {
+        if !self.profile.prefs.auto_picture || self.page != Page::Wall || self.overlay.is_some() {
+            return None;
+        }
+        let slot = self.selected.filter(|i| *i < self.capacity())?;
+        let p = self.slots[slot]?;
+        let id = p.live?;
+        (!p.paused && self.status[p.room].state == "frame").then_some(id)
+    }
+
     pub fn outputs(&self, w: f32, h: f32, scale: f32, visible: bool) -> Vec<Value> {
         let rects = self.rectangles(self.preset);
         let height = self.content_height(h, visible);
@@ -112,6 +132,52 @@ impl Wall {
 mod tests {
     use super::*;
     use crate::model::Action::*;
+    #[test]
+    fn a_manual_pause_does_not_overlap_a_pending_reconnect() {
+        let mut status = Status {
+            state: "retry".into(),
+            ..Default::default()
+        };
+        assert_eq!(status.tile_hint(true), "");
+        assert!(!status.tile_hint(false).is_empty());
+        status.state = "frame".into();
+        assert!(status.tile_hint(false).is_empty());
+    }
+
+    #[test]
+    fn system_picture_requires_opt_in_and_follows_exactly_one_visible_ready_selection() {
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        for (id, slot) in [(999, 0), (55, 1)] {
+            let p = w.slots[slot].unwrap();
+            assert!(w.receive(id, p.refreshes, r#"{"state":"frame"}"#));
+        }
+        assert_eq!(w.picture_target(), None);
+        w.act(Profile(crate::profile::Edit::AutoPicture));
+        assert_eq!(w.picture_target(), Some(999));
+        w.act(Select(1));
+        assert_eq!(w.picture_target(), Some(55));
+        w.swap(1, 0);
+        assert_eq!(w.picture_target(), Some(55));
+        w.act(Fullscreen);
+        assert_eq!(w.picture_target(), Some(55));
+        w.act(Pause);
+        assert_eq!(w.picture_target(), None);
+        w.act(Pause);
+        w.act(Fullscreen);
+        w.act(QualityMenu);
+        assert_eq!(w.picture_target(), None);
+        w.act(Dismiss);
+        w.act(Page(crate::model::Page::Mine));
+        assert_eq!(w.picture_target(), None);
+        w.act(Page(crate::model::Page::Wall));
+        let p = w.slots[0].unwrap();
+        assert!(w.receive(55, p.refreshes, r#"{"state":"waiting"}"#));
+        assert_eq!(w.picture_target(), None);
+        w.act(Remove);
+        assert_eq!(w.picture_target(), None);
+    }
+
     #[test]
     fn chat_follows_room_across_slots_without_starting_a_new_player() {
         let mut w = Wall::default();

@@ -33,7 +33,8 @@ public final class TabletActivity extends NativeActivity {
     private FrameLayout videos;
     final LocalDocuments documents = new LocalDocuments(this);
     Diagnostics diagnostics;
-    private boolean active;
+    private boolean active, started, screenOff;
+    private final PicturePlayback picture=new PicturePlayback(this,sessions);
     static native void signal(long id, int generation, String status);
 
     private ConnectivityManager connectivity;
@@ -61,8 +62,13 @@ public final class TabletActivity extends NativeActivity {
     private boolean requested, granted;
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()) && requested) {
+            String action=intent.getAction();
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(action) && requested) {
                 silence();
+            } else if (Intent.ACTION_SCREEN_OFF.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)
+                    || Intent.ACTION_SCREEN_ON.equals(action)) {
+                screenOff=Intent.ACTION_SCREEN_OFF.equals(action) || !picture.unlocked();
+                updatePlayback();
             }
         }
     };
@@ -74,7 +80,7 @@ public final class TabletActivity extends NativeActivity {
     }
 
     private void output() {
-        for (VideoSession s : sessions.values()) s.allowSound(active && granted);
+        for (VideoSession s : sessions.values()) s.allowSound(playing() && picture.permits(s) && granted);
     }
 
     private void silence() {
@@ -97,7 +103,7 @@ public final class TabletActivity extends NativeActivity {
     void syncSound() {
         boolean needed = false;
         for (VideoSession s : sessions.values()) needed |= s.wantsAudio();
-        if (!active || !needed) {
+        if (!playing() || !needed) {
             abandon();
         } else if (!requested) {
             int result = audio.requestAudioFocus(focus);
@@ -117,7 +123,7 @@ public final class TabletActivity extends NativeActivity {
 
     boolean canPost(long id, int generation, long room) {
         VideoSession s=sessions.get(id);
-        return active && s!=null && s.generation==generation && s.chatRoom==room;
+        return active && !screenOff && !picture.open() && s!=null && s.generation==generation && s.chatRoom==room;
     }
 
     public void tabletCommand(String data) {
@@ -209,6 +215,7 @@ public final class TabletActivity extends NativeActivity {
         if (isDestroyed() || videos != null) return;
         videos = new FrameLayout(this);
         videos.setBackgroundColor(0xff101114);
+        videos.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> picture.layout());
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
             -1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -227,7 +234,9 @@ public final class TabletActivity extends NativeActivity {
             try {
                 attachVideos();
                 JSONObject request = new JSONObject(snapshot);
+                if (picture.open()) return;
                 handlesBack = request.getBoolean("back");
+                picture.candidate = request.optLong("picture",0);
                 JSONArray items = request.getJSONArray("outputs");
                 HashMap<Long,VideoSession> old = new HashMap<>(sessions);
                 for(int i=0; i<items.length(); i++) {
@@ -241,18 +250,62 @@ public final class TabletActivity extends NativeActivity {
                         sessions.put(id,session);
                         session.start(item.getLong("room"), item.getInt("qn"));
                     }
-                    session.update(item,request.getJSONObject("chat"),active);
+                    session.update(item,request.getJSONObject("chat"),playing());
                 }
                 for(VideoSession s: old.values()) {
                     sessions.remove(s.id);
                     s.release();
                 }
                 syncSound();
-                getWindow().getDecorView().setKeepScreenOn(active && !sessions.isEmpty());
+                getWindow().getDecorView().setKeepScreenOn(playing() && !sessions.isEmpty());
             } catch (Exception e) {
                 Log.e(TAG,"Wall update failed: "+e.getClass().getSimpleName());
             }
         });
+    }
+
+    @Override public boolean onPictureInPictureRequested() {
+        if (active) picture.request();
+        return true;
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (active) picture.request();
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean enabled, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(enabled,config);
+        // Expanding PiP can report false before onResume. Keep the visible
+        // stream running across that transition. onStop always suspends it.
+        if (enabled || !started || active) picture.changed(enabled);
+    }
+
+    private boolean playing() {
+        return started && !screenOff && (active || picture.open());
+    }
+
+    void updatePlayback() {
+        boolean allowed=playing();
+        for (VideoSession s:sessions.values()) {
+            s.pictureMode(picture.open(),picture.permits(s));
+            s.foreground(allowed && picture.permits(s));
+        }
+        syncSound();
+        getWindow().getDecorView().setKeepScreenOn(allowed && !sessions.isEmpty());
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started=true;
+        screenOff=!picture.unlocked();
+        IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged,filter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(unplugged,filter);
+        updatePlayback();
     }
 
     @Override protected void onPause() {
@@ -260,22 +313,30 @@ public final class TabletActivity extends NativeActivity {
         signal(0, 0, "background");
         active = false;
         diagnostics.event(0,0,Timeline.Event.ACTIVE,0);
-        for(VideoSession s:sessions.values()) s.foreground(false);
-        syncSound();
-        unregisterReceiver(unplugged);
+        if (!picture.unlocked()) screenOff=true;
+        updatePlayback();
         super.onPause();
+    }
+
+    @Override protected void onStop() {
+        started=false;
+        updatePlayback();
+        unregisterReceiver(unplugged);
+        super.onStop();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged,filter,RECEIVER_NOT_EXPORTED);
-        else registerReceiver(unplugged,filter);
+        screenOff=!picture.unlocked();
         active = true;
+        picture.resume();
         diagnostics.event(0,0,Timeline.Event.ACTIVE,1);
         signal(0, 0, "foreground");
-        for(VideoSession s:sessions.values()) s.resumeOutput();
+        if (playing()) {
+            for(VideoSession s:sessions.values()) if (picture.permits(s)) s.resumeOutput();
+        }
         syncSound();
+        getWindow().getDecorView().setKeepScreenOn(playing() && !sessions.isEmpty());
     }
 
     @Override protected void onDestroy() {

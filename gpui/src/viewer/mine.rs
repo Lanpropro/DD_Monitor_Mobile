@@ -429,7 +429,8 @@ impl Viewer {
                 Some(1) => body = body.child(self.transfer_panel(t, cx)),
                 Some(2) => {
                     body=body.child(self.play_rules(None,t,cx)).child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
-                        .child(note("轻触切换继续播放、仅保留声音或暂停。关注抽屉仍展示直播墙。退到系统后台时暂停。"));
+                        .child(switch("最小化时自动画中画",p.prefs.auto_picture,Action::Profile(AutoPicture)))
+                        .child(note("切页策略只在应用内生效。退到后台默认暂停。开启画中画后，在直播墙选中播放中的画面并回到系统桌面，仅保留这一路。锁屏或系统不允许时暂停。"));
                 }
                 Some(3) => {
                     let rotation = &self.wall.rotation;

@@ -36,6 +36,7 @@ pub fn read_options(dir: &Path) -> Option<(Preferences, bool)> {
             labels: bits & 2 != 0,
             reverse: bits & 4 != 0,
             reduced: bits & 8 != 0,
+            auto_picture: bits & 32 != 0,
             timeout: timeout.into(),
             order: [a, b, c].map(usize::from),
             shown: [1, 2, 4].map(|b| shown & b != 0),
@@ -49,7 +50,8 @@ pub fn save_options(dir: &Path, p: Preferences, auto: bool) -> io::Result<()> {
         | ((p.labels as u8) << 1)
         | ((p.reverse as u8) << 2)
         | ((p.reduced as u8) << 3)
-        | ((auto as u8) << 4);
+        | ((auto as u8) << 4)
+        | ((p.auto_picture as u8) << 5);
     let [a, b, c] = p.order.map(|i| i as u8);
     let shown = p
         .shown
@@ -77,8 +79,11 @@ mod tests {
         }
         fs::write(dir.join(FILE), b"drawer\xff")?;
         assert_eq!(load(&dir), Dock::Bar);
+        fs::write(dir.join("display-v1"), [18, 5, 0, 1, 2, 7])?;
+        assert!(!read_options(&dir).unwrap().0.auto_picture);
         let p = Preferences {
             light: true,
+            auto_picture: true,
             timeout: 15,
             shown: [false, true, false],
             order: [2, 0, 1],

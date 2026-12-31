@@ -316,10 +316,36 @@ final class VideoSession implements Player.Listener {
         trace("output="+player.getVolume()+" channel="+channel.route+" player="+System.identityHashCode(player));
     }
 
+    private boolean picture, hiddenInPicture;
+
+    boolean readyForPicture() {
+        return !closed && !paused && !pagePause && !audioOnly && renderedVideo && source != null
+            && player!=null && player.getPlayWhenReady() && player.getPlayerError()==null && width>0 && height>0;
+    }
+
+    void pictureMode(boolean open,boolean selected) {
+        boolean show=open && selected;
+        boolean hide=open && !selected;
+        if (picture==show && hiddenInPicture==hide) return;
+        picture=show;
+        hiddenInPicture=hide;
+        fit();
+        syncChat();
+    }
+
+    void resizePicture() {
+        if (!closed && picture) fit();
+    }
+
     private void fit() {
+        int width=picture ? parent.getWidth() : this.width;
+        int height=picture ? parent.getHeight() : this.height;
+        int x=picture ? 0 : this.x, y=picture ? 0 : this.y;
+        float zoom=picture ? 1 : this.zoom;
+        String fitMode=picture ? "Contain" : this.fitMode;
         // Hide the output without resizing the SurfaceTexture to a 1x1 buffer.
         // A paused player may have no additional frame to submit when the wall returns.
-        if (width <= 0 || height <= 0) {
+        if (hiddenInPicture || width <= 0 || height <= 0) {
             clip.setAlpha(0);
             return;
         }
@@ -371,7 +397,7 @@ final class VideoSession implements Player.Listener {
     }
 
     private void syncChat() {
-        if (!closed) chat.sync(active && !paused && !pagePause && width>0 && height>0 && renderedVideo,
+        if (!closed) chat.sync(!picture && !hiddenInPicture && active && !paused && !pagePause && width>0 && height>0 && renderedVideo,
             activity.connected());
     }
 
