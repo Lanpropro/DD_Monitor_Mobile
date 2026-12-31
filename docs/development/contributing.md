@@ -15,7 +15,9 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 git diff --check
 ```
 
-实验包在[构建环境](../../gpui/README.md)齐备、指定平板模拟器启动后，从根目录执行下列命令。
+仅制作 ARM64 内部试用包时执行 `run.cmd --gpui-pilot`。这个入口不启动模拟器，也不向设备安装。按[试用包核对](release.md)检查最终 APK，并附[试用说明](../testing/tablet-pilot.md)。
+
+需要设备验收时，实验包在[构建环境](../../gpui/README.md)齐备、指定平板模拟器启动后，从根目录执行下列命令。
 
 ```powershell
 .\run.cmd --gpui

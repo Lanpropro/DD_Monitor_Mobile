@@ -5,7 +5,7 @@
 - 日常开发基于 `develop`，功能与修复使用 `function/<简短英文名称>`，PR 面向 `develop`；准备发布时通过 PR 合入 `main`。
 - 同一功能的验收反馈追加到原 PR。人工验收通过并检查通过后再合并；保留共享历史，撤销使用 revert。
 - 开始前检查当前目录、分支和 `git status --short`；每个完成的改动更新相关测试、验证并单独提交，只暂存本次文件。
-- Rust + GPUI 按[开发与复测入口](docs/development/contributing.md)检查。指定平板模拟器用根目录 `run.cmd --gpui`，仅构建 ARM64 用 `run.cmd --gpui-arm64`。分项记录设备、源码、安装包和实际结果。真实账号和发言由用户自行验收。
+- Rust + GPUI 按[开发与复测入口](docs/development/contributing.md)检查。指定平板模拟器用根目录 `run.cmd --gpui`，ARM64 调试包仅构建用 `run.cmd --gpui-arm64`，内部试用包仅构建用 `run.cmd --gpui-pilot`。分项记录设备、源码、安装包和实际结果。真实账号和发言由用户自行验收。
 - 原 Flutter 客户端启动与人工验收使用仓库根目录 `run.cmd`，其他系统可使用 `flutter run`。设备 ID 用 `flutter devices` 查询。以下 Flutter 检查适用于该客户端。
 - 运行 `flutter pub get --enforce-lockfile`、`dart format --output=none --set-exit-if-changed lib test integration_test`、`flutter analyze`、`flutter test` 和 `git diff --check`。
 - 播放或交互调整还需执行 `flutter test integration_test/watch_test.dart -d <设备ID>`；此测试匿名访问公开房间，停播或网络故障可能导致失败，不读取真实账号或发送弹幕。

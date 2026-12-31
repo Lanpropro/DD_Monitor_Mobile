@@ -2,7 +2,11 @@
 
 从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。初次启动默认空白四分墙，之后恢复上次保存的房间和声音，并自动尝试播放。
 
-## 0.8.3 试用前
+## 0.8.4 试用前
+
+[给试用者的操作说明](../docs/testing/tablet-pilot.md) · [身份和外跳说明](../docs/features/accounts.md) · [试用包核对](../docs/development/release.md)
+
+- 在空墙点「输入房号或链接」或在「关注」页选「直接观看」。核对主播后选位，不会自动关注。点画面内的主播名可确认添加本地关注。已有本机账号时可在 DD 发言，游客可从「弹幕设置 → 本路 → 去 B 站发言」打开直播间。外部登录不会授权 DD。本版不提供扫码和添加本机身份。
 
 - 首次可先用游客模式打开一个在播房间，再加到两路。模拟器长时间多开会占用宿主机资源。结束试用时逐格移除并关闭模拟器。真机的可用路数要在设备上确认。
 - 在「我的 → 设置 → 更新与诊断」核对版本。只使用同一开发签名和适配设备的安装包覆盖升级。先从「数据同步」另存一份备份。如果系统提示签名不兼容，保留已有应用和数据，先核对来源。
@@ -31,20 +35,20 @@
 3. **W03**　四分墙留两空位，长按一张卡片后按顺序再选两人，包含已在墙的房间。检查预览冲突，取消并改选。空位不足时可移出条目、调整布局或指定替换目标，确认后才写入。确认移除本地关注不会修改平台关系。
 4. **T01**　选取四个正在直播的公开房间，检查持续出帧、换位、全屏返回与重新启动。结束后逐格移除，避免下次启动自动联网播放。详见[模拟器实测与真机待验项](../docs/testing/performance.md)。
 
-支持房号和 B 站直播间直链，暂不解析 `b23.tv` 短链。无需登录。普通文件夹唯一，特别关注独立，经常观看按已关注房间实际出帧计数，同一驻墙会话的重连不重复计数。关注仅保存在本机。可主动选择[登录与平台关注导入](../docs/features/accounts.md)，或从卡片详情进入[主播设置](../docs/features/streamer-monitor.md)。
+支持房号、直播间直链和含一条直播链接的分享文案。`b23.tv` 仅识别一次跳转直达的 B 站直播间，多次跳转时请用房号。无需登录。普通文件夹唯一，特别关注独立，经常观看按已关注房间实际出帧计数，同一驻墙会话的重连不重复计数。关注仅保存在本机。已有本机身份可主动选择[平台关注导入](../docs/features/accounts.md)，或从卡片详情进入[主播设置](../docs/features/streamer-monitor.md)。
 
 ## 0.4 平板验收
 
-1. **W01**　从「我的 → 功能中心」选择双路试播，改为四分，长按第二路移至右下格。调整混音并冷启动。等待格、播放格、空位和音量应按原位置恢复。手动暂停只在当前会话保留，冷启动按产品约定自动播放。离开试播前可切回本地演示，避免下次启动联网。
+1. **W01**　选两位公开主播分别放入四分墙，长按第二路移至右下格。调整混音并冷启动。等待格、播放格、空位和音量应按原位置恢复。手动暂停只在当前会话保留，冷启动按产品约定自动播放。检查结束后逐格移除，避免下次启动联网。
 2. **L01**　左下角打开布局目录，进入「编辑当前布局 / 新建」。选择 2×2、3×3 或 4×4，点两个对角格再合并，点合并格可拆分。点击名称输入文字，可复制、调整和重置比例、锁定、关联方向。几何变化另存，保存后从可滚动目录选用。直接长按墙上共享边可调比例，锁定后仍能移动房间。缩容会列出将关闭的房间。
-3. **L02**　选九分并用本地样例填满。编辑中新建 3×3，把首行合为一格，选竖屏并将旋转配对设为九分。保存后用横屏九分旋转。在 9 秒和 11 秒后转回，分别检查九路恢复、只保留七路。点暂存提示可单独关闭房间。「我的 → 设置 → 直播墙与布局」可锁定当前方向和选择 3、5、10、15、30、60 秒。默认 10 秒。Android 16 平板强制旋转时可能给锁定窗口加黑边，参见[大屏兼容说明](https://developer.android.com/about/versions/16/behavior-changes-16)。
+3. **L02**　此项仅使用开启开发工具的本地样例。选九分并填满。编辑中新建 3×3，把首行合为一格，选竖屏并将旋转配对设为九分。保存后用横屏九分旋转。在 9 秒和 11 秒后转回，分别检查九路恢复、只保留七路。点暂存提示可单独关闭房间。「我的 → 设置 → 直播墙与布局」可锁定当前方向和选择 3、5、10、15、30、60 秒。默认 10 秒。Android 16 平板强制旋转时可能给锁定窗口加黑边，参见[大屏兼容说明](https://developer.android.com/about/versions/16/behavior-changes-16)。
 4. **G01**　轻触选中、再点收起，双击全屏或退出。控件隐藏时首次轻触只唤回并可选中已有内容。长按移动、交换，拖向顶部页签或布局按钮取消。全屏左侧滑动调窗口亮度，右侧调本路音量，双指捏合裁切。空间不足时点格内的「•••」打开操作。进入「设置 → 手势与触觉」可分别编辑多画面与全屏手势，确认替换、按模式恢复默认。
-5. **A01**　长按声音或从「设置 → 声音与弹幕」进入混音。关闭独占声音，设置两路有声和 100% / 20% 音量，选择声道，分别打开和关闭「声音跟随画面」再换位。开启时参数跟房间移动，关闭时留在原格。双指轻点或点「独听」临时只听一路，再次操作恢复原混音。全屏双指轻点切换静音。长按弹幕仅控制演示文字。
+5. **A01**　长按声音或从「设置 → 声音与弹幕」进入混音。关闭独占声音，设置两路有声和 100% / 20% 音量，选择声道，分别打开和关闭「声音跟随画面」再换位。开启时参数跟房间移动，关闭时留在原格。双指轻点或点「独听」临时只听一路，再次操作恢复原混音。全屏双指轻点切换静音。长按「弹」打开弹幕设置，核对当前主播。
 6. **P03 切页部分**　在混音面板或「设置 → 播放与画质」切换继续播放、仅保留声音、暂停。进入完整关注页或我的，返回后检查音视频轨和手动暂停。浮层关注抽屉仍显示墙，不触发切页策略。系统后台默认暂停。0.8.1 可在播放与画质中开启「最小化时自动画中画」。在直播墙上点选一路正在播放的画面，按 Home 后应只见这一路。展开时其他路按原状态恢复，系统不允许时回退暂停。
 
-## 匿名试播
+## 开发工具专项（试用包隐藏）
 
-打开「我的 → 功能中心」，点击单路或双路试播会联网。墙上已有房间时先确认替换，取消则保留原墙。固定选用 B 站公开房间 999，双路另加 55。备用双路为 7777 和 55。房间可能停播，等待格每分钟复查。切回本地演示会释放所有试播会话。本地演示仅用于检查交互。公开直播使用实际房间的只读弹幕，出首帧后按记录开关计入历史。
+仅限开发构建。Cargo 需显式指定 `--features developer-tools`，再用 `package.ps1` 打包对应的调试库。普通构建不含演示图和入口。开发版打开「我的 → 功能中心」，点击单路或双路试播会联网。墙上已有房间时先确认替换，取消则保留原墙。固定选用 B 站公开房间 999，双路另加 55。备用双路为 7777 和 55。房间可能停播，等待格每分钟复查。切回本地演示会释放所有试播会话。本地演示仅用于检查交互。公开直播使用实际房间的只读弹幕，出首帧后按记录开关计入历史。
 
 1. 点击试播格，依次验证上栏画质、刷新、移除，下栏暂停、切音、全屏。首路有声，第二路静音。对比勾选档位与平台实际返回值，平台可能回退。刷新或切档只重建目标会话。
 2. 左右两分时长按共享分隔线，再向两边拖动调节。长按画面中部再跨格拖动交换。全屏后系统返回应回墙。缩减布局会提前列出将关闭的试播房间。
@@ -53,7 +57,7 @@
 
 ## 怎么比较
 
-进入「我的 → 设置 → 外观与导航」，直接切换样式并保留当前位置。首次启动默认使用贴底工具栏。所选导航样式写入应用私有目录，重启后会恢复，读取失败则使用默认样式。主题、收起偏好与常用模块编排同样保存在本机。墙的布局、方向配对、试播房间和声音另存于应用私有快照。
+进入「我的 → 设置 → 外观与导航」，直接切换样式并保留当前位置。首次启动默认使用贴底工具栏。所选导航样式写入应用私有目录，重启后会恢复，读取失败则使用默认样式。主题、收起偏好与常用模块编排同样保存在本机。墙的布局、方向配对、房间和声音另存于应用私有快照。
 
 | 方案 | 观察重点 |
 | --- | --- |
@@ -70,8 +74,8 @@
 
 ## 0.2 个人中心
 
-- 左侧游客资料与分组菜单，右侧常用功能和设置详情。点编辑可调整三个演示模块的显示和顺序，取消不写入。
-- 「功能中心 → 控件展示中心」用本机样例检查小宽度、放大字号、深浅背景和开关。样例不更改个人偏好。
+- 左侧账号与分组菜单，右侧常用功能和设置详情。右上角日月按钮切换深浅色，铅笔调整最近观看、直播间组合与经常观看的显示和顺序，取消不写入。
+- 「功能中心 → 控件展示中心」只在启用 `developer-tools` 时可见。样例不写入个人偏好。
 - 「设置 → 外观与导航」支持切换深浅色、三种导航、交换前两项、显示文字、自动收起及 5/10/15 秒。「手势与触觉」可减少动效。
 - 历史、组合、主播监控、账号与文件迁移已接入。插件商店与设备配对尚未实现。后续继续验证窄屏滚动、系统字体及辅助功能。
 
@@ -99,6 +103,15 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 
 `run.cmd --gpui` 为指定模拟器编译、安装和启动。`run.cmd --gpui-arm64` 只构建，不自动写入真机。已授权的 ARM64 平板可通过 `powershell -File gpui/run.ps1 -Arm64 -Serial <设备序列号>` 明确指定。输出在 Cargo 目标目录的 `apk/<ABI>/ddmonitor-gpui.apk`。只用于内部验收。
 
+### 仅构建平板试用包
+
+```powershell
+.\run.cmd --gpui-pilot
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File gpui/run.ps1 -Pilot
+```
+
+第一条只构建 ARM64，第二条只构建 x86_64，两条都不查询设备。分别使用 Cargo 目标目录下 `apk/pilot/arm64-v8a` 与 `apk/pilot/x86_64` 的 `ddmonitor-gpui.apk`。优化版关闭 Android 调试，去掉本地符号，使用已有内部测试签名，不为试用自动创建密钥。请按[试用包核对](../docs/development/release.md)确认与旧包签名一致，显式记录未验项目。
+
 ## 断网和诊断
 
 断网时留在原格，联网后只恢复需要播放的会话。遇到异常，从「我的 → 设置 → 更新与诊断」开始采样。可在导航旁标记，再回设置停止并预览。参见[诊断字段与样本](../docs/testing/diagnostics.md)和[断网恢复实测](../docs/testing/performance.md)。
@@ -111,7 +124,7 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 
 - `history.rs` 记录实际观看，`monitor.rs` 计算主播规则与前台提醒，`combinations.rs` 负责组合快照。对应管理界面在 `viewer/mine.rs`、`viewer/monitor_page.rs` 和 `viewer/combo_panel.rs`。
 - `policy.rs` 选择自动档及全屏副路策略，`PicturePlayback.java` 协调 Android 系统画中画。格内显示的档位来自播放器实际选用的协议。
-- `accounts.rs` 只接收展示数据，`Accounts.java` 协调身份与交互，`AccountStore.java` 处理私有存储，`BiliInteraction.java` 处理请求，`ChatDrafts.java` 绑定账号与目标房间。
+- `accounts.rs` 只接收展示数据，`Accounts.java` 协调身份与交互，`AccountStore.java` 处理私有存储，`BiliInteraction.java` 处理请求，`ChatDrafts.java` 绑定账号与目标房间。 `BiliDestination.java` 生成公开地址，`BiliLinks.java` 选择本机客户端或浏览器，均不接收身份和草稿。
 - `transfer.rs` 校验移动文件，`transfer/desktop.rs` 转换桌面格式，`transfer/merge.rs` 计算逐项差异，`transfer/transaction.rs` 处理提交与中断恢复，`viewer/transfer_panel.rs` 管理预览与确认。系统文件选择、限长复制与清理由 `LocalDocuments.java` 衔接。
 
 - `BiliChat.java` 维护公开弹幕连接，`BiliPackets.java` 解包并提取文字事件，`RoomChat.java`、`ChatFilter.java` 和 `CommentLayer.java` 处理订阅、过滤和格内绘制。`chat.rs` 与 `viewer/chat_panel.rs` 管理浮窗、样式和交互。
@@ -119,8 +132,8 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 - `Reconnect.java` 限制重试，`Timeline.java` 白名单记录事件，`Diagnostics.java` 采样和预览，`diagnostics.rs` 控制临时覆盖，`LocalDocuments.java` 对接系统文件选择器。
 
 - GPUI 0.3.0 和固定版本的 [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/tree/311927178ddaf611a997b2f0db39483d9f093350)。`viewer/design.rs` 和 `viewer/mine.rs` 分别负责共用控件及个人中心，`profile.rs` 与 `preference.rs` 维护页面状态与本机显示偏好。
-- `catalog.rs` 校验并保存名册，`following.rs` 管理请求代次、筛选和多选，`placement.rs` 生成并复核放置计划。`viewer/follows.rs`、`viewer/follow_panel.rs` 与 `viewer/follow_actions.rs` 分别处理列表、面板和操作。`android/BiliCatalog.java` 按需读取匿名资料和图片，`TabletControls.java` 承接原生输入。
-- `model.rs` 保留墙的操作意图，`playback.rs` 按逻辑坐标输出每路物理矩形并丢弃过期事件，`video_bridge.rs` 通过 JNI 传递变更。重绘本身不启动取流。当前试播中每个房间只开一路，代次区分重建。
+- `catalog.rs` 校验并保存名册，`following.rs` 管理请求代次、筛选和多选，`placement.rs` 生成并复核放置计划。`viewer/follows.rs`、`viewer/follow_panel.rs` 与 `viewer/follow_actions.rs` 分别处理列表、面板和操作。`android/BiliShare.java` 限制短链解析目标，`android/BiliCatalog.java` 按需读取匿名资料和图片，`TabletControls.java` 承接原生输入。
+- `viewer/player_controls.rs` 绘制格内控制、紧凑菜单、实际画质与失败反馈。`model.rs` 保留墙的操作意图，`playback.rs` 按逻辑坐标输出每路物理矩形并丢弃过期事件，`video_bridge.rs` 通过 JNI 传递变更。重绘本身不启动取流。当前试播中每个房间只开一路，代次区分重建。
 - `android/BiliSource.java` 在工作线程匿名解析 H.264。墙上同时请求四路或更多输出时，新建会话首选 HTTPS FLV，其余情况首选 HTTPS HLS。只选有可用地址的线路，已有会话不随路数重建。`TabletActivity.java` 管理生命周期与下层媒体窗口。`VideoSession.java` 在主线程操作独立 Media3 播放器及等比 TextureView，GPUI 绘制上方控件。未做视频帧 CPU 读回。
 
 - `grid.rs` 与 `layout.rs` 处理编辑草稿、网格和共享边，`rotation.rs` 管理方向记忆、原格及单调计时。可见容量以外的格不再输出给 Android。回墙创建新代次，拒绝旧事件。
@@ -128,6 +141,20 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 - `snapshot.rs` 校验版本、网格、试播来源、位置、音量和绑定，以同目录临时文件替换当前墙。仅保存已提交的布局和基础参数。临时独听、播放地址、计时器和播放器对象不落盘。
 
 ## 专项回归
+
+JVM 离线专项不使用真实身份。以下命令在仓库根目录执行，`$out` 取临时输出目录，`$cp` 依次包含可在 JVM 运行的 Android JSON 实现、Android 36 的 android.jar、OkHttp 4.12、Okio 和对应 Kotlin 标准库。声道处理单独验证。
+
+```powershell
+$units = 'BiliPackets','ChatFilter','BiliDestination','AccountBook','BiliInteraction','ChatDrafts','Timeline','Reconnect','LiveWindowRecovery','BiliShare','BiliCatalog','BiliSource'
+$tests = 'AccountTest','BiliPacketsTest','TimelineTest','ReconnectTest','LiveWindowRecoveryTest','BiliCatalogTest'
+$files = @($units | ForEach-Object { "gpui/android/$_.java" }) + @($tests | ForEach-Object { "gpui/tests/$_.java" })
+javac -encoding UTF-8 -cp "$cp" -d "$out" @files
+if ($LASTEXITCODE) { throw 'Compilation failed' }
+foreach ($test in $tests) {
+    java -cp "$out;$cp" "io.github.lanpropro.ddmonitor.gpui.$test"
+    if ($LASTEXITCODE) { throw $test }
+}
+```
 
 双指回放使用独立 Android 测试包，仅用于已选左右双路、默认手势的 2560 × 1600 横屏 x86_64 专用模拟器。使用与根入口相同的 Gradle 参数、调试签名和输出目录执行 `assembleDebugAndroidTest`，安装测试 APK 后执行以下命令。检查日志中的两次独听、全屏、裁切矩形恢复和退出。回放完成只证明发出了输入，须同时核对应用日志或截图。
 
@@ -143,6 +170,8 @@ java -classpath "$lib;$out" io.github.lanpropro.ddmonitor.gpui.StereoChannelTest
 ```
 
 ## 本批证据与待验
+
+0.8.4 的设备验收仍待进行。见[本版检查与设备清单](../docs/testing/acceptance.md)。下方实播数据来自早期构建。
 
 0.8.3 的播放代码为 `245c817`。后续 `62ca4eb` 仅扩展测试窗口及文档，`32f3b8f` 补充 0.5 合成数据兼容测试。97 项 Rust 测试和 6 组 JVM 专项通过。两个 ABI 的开发包核对了应用 ID、版本号 13、最低 API 26、目标 API 36、签名及 ZIP 16 KiB 对齐。两包签名与各自 0.5 调试包一致。模拟器仅做短时功能验证，四路结果与中断原因见[性能记录](../docs/testing/performance.md)。
 

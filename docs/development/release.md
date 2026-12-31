@@ -2,6 +2,22 @@
 
 > Q58、Q61、Q69、Q73 · 这是未来发布流程。本文档不触发构建分发、邀请测试者、签名变更或商店提交。
 
+## 0.8.4 内部试用包核对
+
+由维护者选择试用范围。使用[构建环境](../../gpui/README.md)和既有内部测试签名。沿用旧包的调试密钥以便覆盖，Android 调试标志关闭。不能据此当成正式发行签名。构建不自动更换密钥，未提供旧包时脚本只检查当前包。不要提交、打印、分发密钥或其密码。
+
+```powershell
+.\run.cmd --gpui-pilot
+if ($LASTEXITCODE) { throw 'Pilot build failed' }
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'gpui/target' }
+$apk = Join-Path $target 'apk/pilot/arm64-v8a/ddmonitor-gpui.apk'
+.\gpui\tests\check-pilot.ps1 -Apk $apk -Abi arm64-v8a -Previous $previousApk
+```
+
+先把 `$previousApk` 指向同一 ABI 的旧版安装包。全新试用渠道可省略 `-Previous`，此时不可记录为升级签名检查通过。核对输出中的版本、文件长度、SHA-256、证书摘要与旧包检查标记。检查脚本读取合并清单、原生入口、演示与扫码标记、权限、签名和 ZIP 对齐。另用 NDK 的 `llvm-readelf -lW` 核对原生库各 LOAD 段至少 16 KiB 对齐。
+
+试用资料只包含对应 ARM64 安装包、[操作与反馈指南](../testing/tablet-pilot.md)及校验值。x86_64 模拟器包单独保存。升级前检查历史与组合备份，备份不含账号凭据。真实安装、播放、应用跳转、身份保留和发言见[首测用例](../testing/acceptance.md)。脚本不代替设备验收。
+
 ## 对外开放前
 
 1. 维护者从[候选窗口](../product/roadmap.md)选择范围和测试人群，可以跳过或延期。核对分支、合并状态、版本、应用 ID 和签名渠道。

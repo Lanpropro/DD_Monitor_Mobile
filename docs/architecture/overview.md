@@ -6,6 +6,7 @@
 
 | 实现 | 入口 | 现有证据 | 不能据此推断 |
 | --- | --- | --- | --- |
+| Rust + GPUI 0.8.4 | `run.cmd --gpui-pilot` | ARM64 试用构建入口、匿名 B 站解析、[画面与操作](../testing/tablet-pilot.md)离屏回归 | 设备播放、系统跳转与更新安装 |
 | Rust + GPUI 0.8.3 | `run.cmd --gpui` | Android 模拟器真实直播、关注、弹幕、组合、迁移与画中画。见[验收范围](../testing/acceptance.md) | 真机多路稳定性、身份交互实测、iOS 播放或发布结论 |
 | Rust + GPUI 16ad818 | `run.cmd --gpui` | 模拟器内静态演示、触摸、三种导航、导航偏好 | ARM 真机播放、系统无障碍、iOS 合成或发热 |
 | Flutter 保留线 | `run.cmd` | 独立工程与[匿名双路测试](../../integration_test/watch_test.dart) | 其视频路径可直接迁到 GPUI，或 UI 设计继续沿用 |
