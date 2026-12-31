@@ -1,5 +1,6 @@
-param([switch]$Arm64, [string]$Serial, [switch]$Pilot)
+param([switch]$Arm64, [string]$Serial, [switch]$Pilot, [switch]$WebTrial)
 $ErrorActionPreference = 'Stop'
+if ($WebTrial -and (-not $Pilot -or $Arm64)) { throw 'Web trial requires -Pilot and the x86_64 emulator target.' }
 if (-not $env:ANDROID_HOME) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
 if (-not $env:JAVA_HOME) { throw 'Set JAVA_HOME to the JDK directory.' }
 if (-not $env:ANDROID_NDK_HOME) {
@@ -65,9 +66,9 @@ try {
     if ($LASTEXITCODE) { throw "cargo build failed ($LASTEXITCODE)" }
     $folder = if ($Pilot) { 'pilot' } else { 'debug' }
     $library = Join-Path $env:CARGO_TARGET_DIR "$target\$folder\libddmonitor_gpui.so"
-    $apkDir = if ($Pilot) { 'apk\pilot' } else { 'apk' }
+    $apkDir = if ($WebTrial) { 'apk\web-trial' } elseif ($Pilot) { 'apk\pilot' } else { 'apk' }
     $output = Join-Path $env:CARGO_TARGET_DIR "$apkDir\$abi"
-    & "$PSScriptRoot\package.ps1" -Library $library -OutputDir $output -Abi $abi -Pilot:$Pilot
+    & "$PSScriptRoot\package.ps1" -Library $library -OutputDir $output -Abi $abi -Pilot:$Pilot -WebTrial:$WebTrial
     if (-not $device) { return }
     if ((Get-TargetDevice) -ne $device) { throw "The $avd emulator changed during the build." }
     & $adb -s $device install -r (Join-Path $output 'ddmonitor-gpui.apk')

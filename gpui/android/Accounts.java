@@ -32,10 +32,17 @@ final class Accounts {
     private boolean busy, blocked, closed;
     private final BiliLinks links;
     private AlertDialog dialog;
+    private final BiliWebSession web;
+    private BiliWebLogin loginWindow;
+    private WebIdentity identity;
+    private int revision;
     Accounts(TabletActivity host) {
         this.host=host;
         links=new BiliLinks(host);
         store=new AccountStore(host);
+        String trial="io.github.lanpropro.ddmonitor.gpui.webtrial";
+        web=host.getPackageName().equals(trial) || host.getPackageName().equals(trial+".check")
+            ?new BiliWebSession(host):null;
     }
     private void info(String message) {
         if(!closed) Toast.makeText(host,message,Toast.LENGTH_LONG).show();
@@ -44,6 +51,10 @@ final class Accounts {
         if (closed) return;
         try {
             JSONObject view=book==null?new AccountBook().view():book.view();
+            if(web!=null) {
+                String name=identity==null?"":identity.name;
+                view.put("web_trial",true).put("current",name).put("display",name).put("revision",revision);
+            }
             TabletActivity.signal(0,0,"accounts:"+view.put("blocked",blocked));
         } catch (org.json.JSONException invalid) { info("无法显示本机账号"); }
     }
@@ -134,6 +145,37 @@ final class Accounts {
             .setNegativeButton("取消",null).setPositiveButton("复制链接",(d,i)->
                 host.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("哔哩哔哩",target.web))),false);
     }
+    boolean protectedWindow() {
+        return (dialog!=null && dialog.isShowing()) || (loginWindow!=null && loginWindow.showing());
+    }
+    void resize() { if(loginWindow!=null) loginWindow.resize(); }
+    private void webLogin() {
+        if(identity!=null || !host.interactive()) return;
+        try {
+            loginWindow=new BiliWebLogin(host,web,user->{
+                if(closed || !host.interactive()) return;
+                identity=user;
+                revision++;
+                publish();
+                info("已登录。可从账号管理选择要导入的关注");
+            });
+            loginWindow.open();
+        } catch(RuntimeException unavailable) {
+            if(loginWindow!=null) loginWindow.dismiss();
+            info("无法启动系统网页组件，请检查 Android System WebView");
+        }
+    }
+    private void webExit() {
+        show(new Builder(host).setTitle(identity==null?"清除网页登录状态？":"退出网页登录？")
+            .setMessage("清除实验版的网页登录状态和弹幕草稿。本地关注和组合保留，不影响其他应用。")
+            .setNegativeButton("取消",null).setPositiveButton("退出",(d,i)->{
+                identity=null;
+                revision++;
+                drafts.clear();
+                web.forget();
+                publish();
+            }));
+    }
     private void login() {
         external(BiliDestination.login(),"前往 B 站登录",
             "在哔哩哔哩「我的」或 B 站登录页操作。返回后 DD 的账号保持不变，不会读取外部登录信息。",()->!closed);
@@ -148,15 +190,29 @@ final class Accounts {
         external(BiliDestination.room(room),"去 B 站发言",
             "前往 B 站直播间 "+room+"，登录后请自行输入并发送弹幕。不会带出草稿或改变 DD 的账号。",()->current(source,generation,room));
     }
+    private void preview(JSONObject result,int version) {
+        try { TabletActivity.signal(0,0,"import:"+result.put("revision",version)); }
+        catch (org.json.JSONException bad) { info("未能读取关注资料"); }
+    }
     private void readFollows(int page) {
+        if(web!=null) {
+            if(identity==null) { info("请先在 DD 内登录 B 站"); return; }
+            int version=revision;
+            info("正在读取第 "+page+" 页关注");
+            web.follows(identity,page,data->{
+                if(version!=revision || closed) return;
+                run(()->BiliInteraction.resolveFollows(data,page),result->{
+                    if(version==revision) preview(result,version);
+                },this::info);
+            },this::info);
+            return;
+        }
         AccountBook.User user=book.active();
         if (user==null) { info("请先切换到已有本机账号"); return; }
         final int revision=book.revision;
         info("正在读取 "+user.name+" 的第 "+page+" 页关注");
         run(()->api.follows(user,page),result->{
-            if(book.revision!=revision) return;
-            try { TabletActivity.signal(0,0,"import:"+result.put("revision",revision)); }
-            catch (org.json.JSONException bad) { info("未能读取关注资料"); }
+            if(book.revision==revision) preview(result,revision);
         },this::info);
     }
     private void homepage(long uid) {
@@ -183,9 +239,11 @@ final class Accounts {
         long room=r.getLong("room"), source=r.getLong("source");
         int generation=r.getInt("generation");
         if(!current(source,generation,room)) return;
-        if(book==null || book.active()==null || blocked) { openRoom(source,generation,room); return; }
-        ChatDrafts.Draft draft=drafts.open(book,room,source,generation);
-        long preferred=book.preference(room);
+        WebIdentity user=identity;
+        if(user==null && (book==null || book.active()==null || blocked)) { openRoom(source,generation,room); return; }
+        ChatDrafts.Draft draft=user==null?drafts.open(book,room,source,generation)
+            :drafts.open(user.id,revision,room,source,generation);
+        long preferred=user==null?book.preference(room):0;
         String warning="";
         if (preferred!=0 && preferred!=book.current) {
             AccountBook.User other=book.find(preferred);
@@ -197,7 +255,7 @@ final class Accounts {
         int dp=(int)(16*host.getResources().getDisplayMetrics().density);
         box.setPadding(dp,dp/2,dp,0);
         TextView target=new TextView(host);
-        target.setText("B 站  ·  "+book.active().name+"\n发往 "+r.getString("name")+"（房间 "+room+"）");
+        target.setText("B 站  ·  "+(user==null?book.active().name:user.name)+"\n发往 "+r.getString("name")+"（房间 "+room+"）");
         box.addView(target);
         EditText field=new EditText(host);
         field.setHint("说点什么");
@@ -222,7 +280,9 @@ final class Accounts {
         editor.getButton(-1).setOnClickListener(v->{
             if(busy) return;
             draft.text=field.getText().toString().trim();
-            if(!host.canPost(source,generation,room) || !drafts.begin(draft,book,source,generation,confirm.isChecked())) {
+            if(!host.canPost(source,generation,room) || user!=identity || !(user==null
+                ?drafts.begin(draft,book,source,generation,confirm.isChecked())
+                :drafts.begin(draft,user.id,revision,source,generation,confirm.isChecked()))) {
                 status.setText("请检查内容、目标房间与身份。房间变化时请返回重新打开。");
                 return;
             }
@@ -241,13 +301,19 @@ final class Accounts {
                 field.setEnabled(true);
                 status.setText(message+"。草稿已保留，不会自动重发。");
             };
-            run(()->drafts.submit(api),ok->{
+            Consumer<Boolean> result=ok->{
                 if(!ok) { failure.accept("平台未接受弹幕，请核对权限、长度或发送频率"); return; }
                 drafts.finish(true);
                 field.setText("");
                 editor.dismiss();
                 info("平台已接收");
-            },message->failure.accept(EXPIRED.equals(message)?message:"无法确认发送结果，请先检查直播间"));
+            };
+            if(user!=null) {
+                web.send(user,room,draft.text,
+                    ()->!closed && user==identity && editor.isShowing() && host.canPost(source,generation,room),
+                    result,failure);
+            } else run(()->drafts.submit(api),result,
+                message->failure.accept(EXPIRED.equals(message)?message:"无法确认发送结果，请先检查直播间"));
         });
         editor.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         field.requestFocus();
@@ -257,8 +323,19 @@ final class Accounts {
         try {
             JSONObject r=new JSONObject(value);
             String op=r.getString("op");
-            if (dialog!=null && dialog.isShowing()) return;
+            if (protectedWindow()) return;
             if (op.equals("home")) { homepage(r.getLong("uid")); return; }
+            if(web!=null) {
+                if(op.equals("load")) { publish(); return; }
+                if(busy || web.busy()) { info("正在处理，请稍候"); return; }
+                switch(op) {
+                    case "login": webLogin(); break;
+                    case "web-exit": webExit(); break;
+                    case "read": readFollows(r.getInt("page")); break;
+                    case "compose": compose(r); break;
+                }
+                return;
+            }
             if (op.equals("login")) { login(); return; }
             if (busy) { info("正在处理，请稍候"); return; }
             if (op.equals("load")) { if (book==null) load(); else publish(); return; }
@@ -274,7 +351,10 @@ final class Accounts {
     void close() {
         closed=true;
         api.cancel();
+        if(loginWindow!=null) loginWindow.dismiss();
+        if(web!=null) web.cancel();
         if (dialog!=null) dialog.dismiss();
+        identity=null;
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
     }

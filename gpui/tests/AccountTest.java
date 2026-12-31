@@ -32,6 +32,39 @@ public final class AccountTest {
         check(!login.openApp((app,url)->{ check(url==null); return false; }));
         check(room.openApp((app,url)->{ check(url.equals(room.deepLink)); return true; }));
     }
+    private static void webIdentity() throws Exception {
+        check(WebIdentity.allowed(BiliDestination.login().web));
+        check(WebIdentity.allowed("https://www.bilibili.com/"));
+        for(String bad:new String[]{"http://passport.bilibili.com","https://bilibili.com.other.example",
+            "https://bilibili.com@other.example","https://other.example@bilibili.com","javascript:void(0)",
+            "file:///data","https://bilibili.com:444/","intent:foo","https://notbilibili.com",null})
+            check(!WebIdentity.allowed(bad));
+        JSONObject data=new JSONObject().put("isLogin",true).put("mid",42).put("uname","Test");
+        JSONObject reply=new JSONObject().put("code",0).put("data",data);
+        WebIdentity u=WebIdentity.verified(reply);
+        check(u!=null && u.id==42 && u.name.equals("Test"));
+        check(WebIdentity.verified(reply.put("code",-101))==null && WebIdentity.guest(reply));
+        check(!WebIdentity.guest(new JSONObject()) && !WebIdentity.guest(reply.put("code",-412)));
+        reply.put("code",0);
+        data.put("isLogin",false);
+        check(WebIdentity.guest(reply));
+        check(WebIdentity.verified(reply)==null);
+        data.put("isLogin",true).put("mid",-1);
+        check(!WebIdentity.guest(reply));
+        check(WebIdentity.verified(reply)==null);
+        data.put("mid",42).put("uname"," ");
+        check(WebIdentity.verified(reply)==null);
+        ChatDrafts box=new ChatDrafts();
+        ChatDrafts.Draft draft=box.open(u.id,3,11,12,1);
+        draft.text="only a fixture";
+        check(!box.begin(draft,u.id,4,12,1,true) && !box.begin(draft,2,3,12,1,true));
+        check(box.begin(draft,u.id,3,12,1,false));
+        check(!box.begin(draft,u.id,3,12,1,true));
+        box.finish(false);
+        check(!box.open(u.id,3,11,12,1).text.isEmpty());
+        box.clear();
+        check(box.open(u.id,3,11,12,1).text.isEmpty());
+    }
     private static void retainedAccount() throws Exception {
         // An existing v1 account, without any new login or network access.
         AccountBook saved=AccountBook.decode(new JSONObject(
@@ -49,6 +82,7 @@ public final class AccountTest {
         check(AccountBook.decode(disk[0]).active().session.equals("old-session"));
     }
     public static void main(String[] args) throws Exception {
+        webIdentity();
         externalDestinations();
         retainedAccount();
         AccountBook.User a=new AccountBook.User(101,"Alice","fixture-A","form-A",""),

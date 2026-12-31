@@ -13,19 +13,22 @@ final class ChatDrafts {
         final long owner;
         String text="";
         boolean check;
-        Draft(AccountBook book,long room,long source,int generation) {
+        Draft(long identity,int version,long room,long source,int generation) {
             this.room=room;
             this.source=source;
             this.generation=generation;
-            revision=book.revision;
-            owner=book.current;
+            revision=version;
+            owner=identity;
         }
     }
     private final LinkedHashMap<Long,Draft> drafts=new LinkedHashMap<>();
     private Draft pending;
     private AccountBook.User author;
     Draft open(AccountBook book,long room,long source,int generation) {
-        Draft d=new Draft(book,room,source,generation);
+        return open(book.current,book.revision,room,source,generation);
+    }
+    Draft open(long identity,int revision,long room,long source,int generation) {
+        Draft d=new Draft(identity,revision,room,source,generation);
         Draft prev=drafts.get(room);
         if (prev!=null) {
             d.text=prev.text;
@@ -39,18 +42,27 @@ final class ChatDrafts {
         if (drafts.size()>32) drafts.remove(drafts.keySet().iterator().next());
     }
     boolean begin(Draft d,AccountBook book,long source,int generation,boolean checked) {
-        if (pending!=null || book.active()==null || d.owner!=book.current || d.revision!=book.revision ||
+        if (book.active()==null || !begin(d,book.current,book.revision,source,generation,checked)) return false;
+        author=book.active();
+        return true;
+    }
+    boolean begin(Draft d,long identity,int revision,long source,int generation,boolean checked) {
+        if (pending!=null || identity<=0 || d.owner!=identity || d.revision!=revision ||
                 d.source!=source || d.generation!=generation || d.room<=0 || d.text.trim().isEmpty() ||
                 d.text.codePointCount(0,d.text.length())>100 || (d.check && !checked)) return false;
         d.check=false;
         keep(d);
-        author=book.active();
         pending=d;
         return true;
     }
     boolean submit(Sender sender) throws Exception {
         Draft d=pending;
-        return d!=null && sender.post(author,d.room,d.text);
+        return d!=null && author!=null && sender.post(author,d.room,d.text);
+    }
+    void clear() {
+        drafts.clear();
+        pending=null;
+        author=null;
     }
     void finish(boolean success) {
         if (pending!=null && success) {

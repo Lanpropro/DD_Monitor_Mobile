@@ -76,6 +76,10 @@ final class BiliInteraction implements ChatDrafts.Sender {
         if (page<=0) throw new IllegalArgumentException();
         JSONObject data=data(request(API+"relation/followings?vmid="+user.id+"&pn="+page+"&ps=50&order=desc")
             .header("Cookie",user.header()).build());
+        return resolveFollows(data,page);
+    }
+    static JSONObject resolveFollows(JSONObject data,int page) throws Exception {
+        if(page<=0) throw new IllegalArgumentException();
         JSONArray list=data.getJSONArray("list");
         if(list.length()>50) throw new IOException("Too many records");
         StringBuilder path=new StringBuilder("/room/v1/Room/get_status_info_by_uids?");

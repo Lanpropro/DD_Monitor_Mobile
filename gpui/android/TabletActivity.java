@@ -197,6 +197,7 @@ public final class TabletActivity extends NativeActivity {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        if (accounts!=null) accounts.resize();
         diagnostics.event(0,0,Timeline.Event.ROTATION,config.orientation);
     }
 
@@ -265,14 +266,20 @@ public final class TabletActivity extends NativeActivity {
         });
     }
 
+    boolean interactive() { return active && !screenOff && !picture.open() && picture.unlocked(); }
+
+    private void requestPicture() {
+        if (active && (accounts==null || !accounts.protectedWindow())) picture.request();
+    }
+
     @Override public boolean onPictureInPictureRequested() {
-        if (active) picture.request();
+        requestPicture();
         return true;
     }
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (active) picture.request();
+        requestPicture();
     }
 
     @Override public void onPictureInPictureModeChanged(boolean enabled, android.content.res.Configuration config) {

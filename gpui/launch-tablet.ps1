@@ -1,13 +1,25 @@
 param(
     [Parameter(Mandatory)][string]$Apk,
     [string]$AvdName = 'DDMonitor_Tablet_API36',
-    [switch]$Headless
+    [switch]$Headless,
+    [switch]$WebTrial
 )
 
 $ErrorActionPreference = 'Stop'
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 $emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
-$package = 'io.github.lanpropro.ddmonitor.gpui'
+$namespace = 'io.github.lanpropro.ddmonitor.gpui'
+$package = if ($WebTrial) { "$namespace.webtrial" } else { $namespace }
+$component = if ($WebTrial) { "$package/$namespace.TabletActivity" } else { "$package/.TabletActivity" }
+if ($WebTrial) {
+    $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
+    $info = & $aapt dump badging $Apk
+    if ($LASTEXITCODE -or -not $info[0].StartsWith("package: name='$package' ") -or
+        $info -contains 'application-debuggable' -or $info -notcontains "native-code: 'x86_64'" -or
+        -not ($info -match ("^launchable-activity: name='" + [regex]::Escape("$namespace.TabletActivity") + "'"))) {
+        throw 'Expected the isolated non-debug Web trial APK.'
+    }
+}
 $timer = [Diagnostics.Stopwatch]::StartNew()
 if ($AvdName -notmatch '^DDMonitor_[A-Za-z0-9_]+$') { throw 'Expected a DDMonitor AVD.' }
 if (-not (Test-Path -LiteralPath $Apk -PathType Leaf)) { throw "APK not found: $Apk" }
@@ -63,7 +75,7 @@ if (!$hash -or $hash -ne $expected) {
     if ($LASTEXITCODE) { throw 'APK installation failed.' }
 }
 if ((Find-Tablet) -ne $device) { throw 'Tablet changed before launch.' }
-$result = & $adb -s $device shell am start -W -n "$package/.TabletActivity"
+$result = & $adb -s $device shell am start -W -n $component
 $result
 if ($LASTEXITCODE -or $result -notcontains 'Status: ok') { throw 'Failed to start DD Monitor GPUI.' }
 
@@ -71,7 +83,7 @@ $focusPattern = 'mCurrentFocus=.*\s' + [regex]::Escape($package) + '/.*TabletAct
 for ($i = 0; $i -lt 12; $i++) {
     Start-Sleep -Seconds 1
     if ((& $adb -s $device shell dumpsys window displays) -match $focusPattern) {
-        Write-Output "Foreground: $package/.TabletActivity on $device after $($timer.ElapsedMilliseconds) ms"
+        Write-Output "Foreground: $component on $device after $($timer.ElapsedMilliseconds) ms"
         exit 0
     }
 }

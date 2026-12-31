@@ -2,6 +2,21 @@
 
 从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。初次启动默认空白四分墙，之后恢复上次保存的房间和声音，并自动尝试播放。
 
+## 独立实验 · B 站站内网页登录
+
+仅在 x86_64 平板模拟器验证。使用独立包 `io.github.lanpropro.ddmonitor.gpui.webtrial`，桌面图标为「DD 网页实验」。普通版沿用原来的外跳和已有账号逻辑。实验不代表取得开放平台授权，真实登录、导入与发言需本人验收。参见[账号操作](../docs/features/accounts.md)和[验收矩阵](../docs/testing/acceptance.md)。
+
+在仓库根目录配置下文的 Android、Rust 和 AVD 环境，沿用已有的内部签名文件。先构建，再明确选择实验包启动。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File gpui\run.ps1 -Pilot -WebTrial
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'gpui\target' }
+$apk = Join-Path $target 'apk\web-trial\x86_64\ddmonitor-gpui.apk'
+.\run.cmd --gpui-tablet "$apk" -WebTrial
+```
+
+`BiliWebLogin` 负责受保护的登录窗，`WebIdentity` 校验站点与账号字段，`BiliWebSession` 在应用内的网页环境执行用户选择的操作。`Accounts` 协调当前身份、导入预览和草稿。设备专项 `WebLoginTest` 只在带 `.webtrial.check` 后缀的独立调试包运行，不可对人工试用包执行。
+
 ## 0.8.4 试用前
 
 [给试用者的操作说明](../docs/testing/tablet-pilot.md) · [身份和外跳说明](../docs/features/accounts.md) · [试用包核对](../docs/development/release.md)

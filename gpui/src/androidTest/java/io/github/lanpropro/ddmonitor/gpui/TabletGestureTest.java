@@ -17,11 +17,12 @@ public final class TabletGestureTest extends Instrumentation {
     private static final String TAG = "DDMGestureTest";
     private static final String TARGET = "io.github.lanpropro.ddmonitor.gpui";
     private Activity activity;
-    private boolean dualFixture, accountFixture, endedFixture;
+    private boolean dualFixture, accountFixture, endedFixture, webFixture;
     private int soakMinutes;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        webFixture = args != null && "web".equals(args.getString("fixture"));
         accountFixture = args != null && "account".equals(args.getString("fixture"));
         if (args != null && "four".equals(args.getString("fixture"))) {
             String minutes = args.getString("minutes");
@@ -35,10 +36,11 @@ public final class TabletGestureTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if ((!dualFixture && !accountFixture && !endedFixture && soakMinutes == 0) || !TARGET.equals(getTargetContext().getPackageName())
+            String target=webFixture?TARGET+".webtrial.check":TARGET;
+            if ((!webFixture && !dualFixture && !accountFixture && !endedFixture && soakMinutes == 0) || !target.equals(getTargetContext().getPackageName())
                     || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
                     || !"ranchu".equals(Build.HARDWARE) || !"x86_64".equals(Build.SUPPORTED_ABIS[0])) {
-                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual, ended, account or four with -e minutes 1 or 120");
+                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual, ended, account, web (trial.check only) or four with -e minutes 1 or 120");
             }
             if (accountFixture) {
                 AccountStoreTest.verify(getTargetContext());
@@ -47,11 +49,17 @@ public final class TabletGestureTest extends Instrumentation {
                 return;
             }
             Intent intent = new Intent(Intent.ACTION_MAIN)
-                .setClassName(TARGET, TARGET + ".TabletActivity")
+                .setClassName(target, TARGET + ".TabletActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             activity = startActivitySync(intent);
             waitForIdleSync();
             SystemClock.sleep(2800);
+            if (webFixture) {
+                WebLoginTest.verify(this,(TabletActivity)activity);
+                result.putString("stream","WEB_OK: protected H5, guest, cancel, isolated identity, follows, send, rejection, stale room.");
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             if (endedFixture) {
                 requireFixtureWindow();
                 EndedTest.verify(this, (TabletActivity) activity);

@@ -7,6 +7,7 @@ impl Viewer {
     pub(super) fn account_action(&mut self, edit: A) {
         let req = match edit {
             A::Login => json!({"op":"login"}),
+            A::WebExit => json!({"op":"web-exit"}),
             A::Manage => json!({"op":"manage"}),
             A::Load => json!({"op":"load"}),
             A::Read(page) => json!({"op":"read","page":page}),
@@ -83,13 +84,27 @@ impl Viewer {
                 .p(px(9.))
                 .child(text)
         };
-        let mut body = div().w_full().flex().flex_col().gap(px(10.))
-            .child(line(
-                if user.current.is_empty() { "游客观看" } else { &user.current },
-                "前往 B 站登录",
-                A::Login,
-            ))
-            .child(note("可用本机哔哩哔哩或浏览器登录。登录状态仅留在 B 站，不会自动导入 DD。看直播、读弹幕和管理本地关注均可使用游客身份。".into()));
+        let mut body = div().w_full().flex().flex_col().gap(px(10.));
+        if user.web_trial {
+            if user.current.is_empty() {
+                return body
+                    .child(line("游客观看", "在 DD 内登录 B 站", A::Login))
+                    .child(note("网页实验版 · 在哔哩哔哩官方页面登录并核对昵称后，可勾选导入关注，也可在直播墙手动发弹幕。".into()))
+                    .child(note("重启 DD 后请重新核对账号。网页可能仍处于登录状态，清除后不会影响本地关注或其他应用。".into()))
+                    .child(line("实验版网页登录状态", "清除", A::WebExit));
+            }
+            body = body
+                .child(line(&user.current, "退出网页登录", A::WebExit))
+                .child(note("B 站网页账号 · 只导入你选中的直播间。发言请在对应画面内长按「弹」，选择「发送弹幕」。".into()));
+        } else {
+            body = body
+                .child(line(
+                    if user.current.is_empty() { "游客观看" } else { &user.current },
+                    "前往 B 站登录",
+                    A::Login,
+                ))
+                .child(note("可用本机哔哩哔哩或浏览器登录。登录状态仅留在 B 站，不会自动导入 DD。看直播、读弹幕和管理本地关注均可使用游客身份。".into()));
+        }
         if user.blocked {
             return body
                 .child(note("无法读取本机凭据，已保留原文件。".into()))

@@ -2,12 +2,18 @@ plugins {
     id 'com.android.application' version '9.1.0'
 }
 
+// Opt-in simulator experiment. Never replace an existing preview or share its user data.
+def webTrial = providers.gradleProperty('webTrial').orNull == 'true'
 def output = file(providers.gradleProperty('outputDir').get())
 layout.buildDirectory.set(new File(output, 'build'))
 android {
     namespace 'io.github.lanpropro.ddmonitor.gpui'
     compileSdk 36
     defaultConfig {
+        manifestPlaceholders = [appLabel: webTrial ? 'DD 网页实验' : 'DD Monitor']
+        if (webTrial) {
+            applicationId 'io.github.lanpropro.ddmonitor.gpui.webtrial'
+        }
         minSdk 26
         targetSdk 36
         testInstrumentationRunner 'io.github.lanpropro.ddmonitor.gpui.TabletGestureTest'
@@ -21,7 +27,11 @@ android {
         storeFile file(providers.gradleProperty('debugKey').get())
     }
     buildTypes {
+        debug {
+            if (webTrial) applicationIdSuffix '.check'
+        }
         pilot {
+            if (webTrial) versionNameSuffix '-web'
             debuggable false
             signingConfig signingConfigs.debug
         }

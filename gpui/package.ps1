@@ -4,10 +4,12 @@ param(
     [Parameter(Mandatory)][string]$OutputDir,
     [Parameter(Mandatory)][ValidateSet('x86_64','arm64-v8a')][string]$Abi,
     [string]$Keystore,
-    [switch]$Pilot
+    [switch]$Pilot,
+    [switch]$WebTrial
 )
 
 $ErrorActionPreference = 'Stop'
+if ($WebTrial -and (-not $Pilot -or $Abi -ne 'x86_64')) { throw 'Web trial is an x86_64 pilot build only.' }
 $sdk = $env:ANDROID_HOME
 if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
 if (-not $sdk) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
@@ -57,6 +59,7 @@ $gradle = if (Test-Path -LiteralPath "$PSScriptRoot\..\android\gradlew.bat") {
 } else { 'gradle.bat' }
 $variant = if ($Pilot) { 'pilot' } else { 'debug' }
 $buildArgs = @('-p', $PSScriptRoot, '--console=plain', "-PoutputDir=$OutputDir", "-PdebugKey=$Keystore")
+if ($WebTrial) { $buildArgs += '-PwebTrial=true' }
 if ($env:CARGO_NET_OFFLINE -eq 'true') { $buildArgs += '--offline' }
 if ($env:CARGO_BUILD_JOBS -eq '1') { $buildArgs += '--max-workers=1' } else { $buildArgs += '--max-workers=3' }
 $task = if ($Pilot) { 'assemblePilot' } else { 'assembleDebug' }

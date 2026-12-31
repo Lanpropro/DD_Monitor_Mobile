@@ -6,6 +6,7 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Edit {
     Login,
+    WebExit,
     Manage,
     Load,
     Read(usize),
@@ -24,6 +25,8 @@ pub struct Identity {
     pub count: usize,
     pub revision: u32,
     pub blocked: bool,
+    #[serde(default)]
+    pub web_trial: bool,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +112,20 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn web_session_exit_discards_unconfirmed_imports_and_late_pages() {
+        let mut a = Accounts::default();
+        a.update(r#"{"current":"测试","display":"测试","count":0,"revision":3,"blocked":false,"web_trial":true}"#);
+        assert!(a.user.web_trial);
+        let response = r#"{"page":1,"rooms":[],"skipped":[],"revision":3,"next":false}"#;
+        a.preview(response);
+        assert!(a.remote.is_some());
+        a.update(r#"{"current":"","display":"","count":0,"revision":4,"blocked":false,"web_trial":true}"#);
+        a.preview(response);
+        assert!(a.remote.is_none());
+        assert!(a.user.current.is_empty());
+    }
+
+    #[test]
     fn import_is_opt_in_deduplicated_and_invalidated_on_switch() {
         let mut a = Accounts::default();
         let mut c = Catalog::default();
@@ -126,6 +143,7 @@ mod tests {
         a.preview(&page);
         assert!(a.remote.is_none());
         a.update(r#"{"current":"甲","display":"乙","count":2,"revision":1,"blocked":false}"#);
+        assert!(!a.user.web_trial);
         assert_eq!(a.user.count, 2);
         assert_eq!(a.user.display, "乙");
         a.preview(&page);
