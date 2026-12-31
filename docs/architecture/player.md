@@ -1,6 +1,10 @@
 # 真实播放验证方案
 
-> 0.3 技术线 · 待验证。目标是确认同屏多路视频、触控和 UI 合成可用。
+> 0.3 起验证同屏多路视频、触控和 UI 合成。Android 平板模拟器已有实际播放记录。ARM64 真机与 iOS 的可行性分别验证。
+
+## 当前实验实现
+
+Android 由 [TabletActivity](../../gpui/android/TabletActivity.java) 将播放器输出放在下层窗口，GPUI 在透明前景绘制控件。每路用 Media3 和独立 TextureView，按房间与代次复用，未逐帧读回视频。公开取流、播放策略和手动选择见[播放与资源策略](../features/player.md)。网络恢复、下播回收与四路重试见[实测记录](../testing/performance.md)。后续比较需保留同一设备、分辨率、使用条件与真实源的差异记录。
 
 ## 先做最小实验
 

@@ -6,10 +6,11 @@
 
 | 实现 | 入口 | 现有证据 | 不能据此推断 |
 | --- | --- | --- | --- |
+| Rust + GPUI 0.8.3 | `run.cmd --gpui` | Android 模拟器真实直播、关注、弹幕、组合、迁移与画中画。见[验收范围](../testing/acceptance.md) | 真机多路稳定性、身份交互实测、iOS 播放或发布结论 |
 | Rust + GPUI 16ad818 | `run.cmd --gpui` | 模拟器内静态演示、触摸、三种导航、导航偏好 | ARM 真机播放、系统无障碍、iOS 合成或发热 |
 | Flutter 保留线 | `run.cmd` | 独立工程与[匿名双路测试](../../integration_test/watch_test.dart) | 其视频路径可直接迁到 GPUI，或 UI 设计继续沿用 |
 
-现有 [viewer.rs](../../gpui/src/viewer.rs) 负责绘制、计时和触摸，[model.rs](../../gpui/src/model.rs) 维护演示墙，[layout.rs](../../gpui/src/layout.rs) 计算矩形，[preference.rs](../../gpui/src/preference.rs) 只保存导航样式。当前设备代码与目标分层之间的差距需要逐步消除。
+[viewer.rs](../../gpui/src/viewer.rs) 与其子模块负责绘制、计时和触摸，[model.rs](../../gpui/src/model.rs) 维护墙意图和状态，[layout.rs](../../gpui/src/layout.rs) 计算矩形，[playback.rs](../../gpui/src/playback.rs) 建立输出与回调映射。[Android 播放会话](../../gpui/android/VideoSession.java) 持有实际播放器。[偏好](../../gpui/src/preference.rs)、[名册](../../gpui/src/catalog.rs)和[墙快照](../../gpui/src/snapshot.rs)各自维护私有数据，跨文件导入使用回滚副本。详见[模块说明](../../gpui/README.md)。
 
 ## 目标数据流
 
