@@ -30,6 +30,8 @@ public final class TabletActivity extends NativeActivity {
     final ExecutorService resolver = Executors.newFixedThreadPool(2);
     private final HashMap<Long, VideoSession> sessions = new HashMap<>();
     private FrameLayout videos;
+    final LocalDocuments documents = new LocalDocuments(this);
+    Diagnostics diagnostics;
     private boolean active;
     static native void signal(long id, int generation, String status);
 
@@ -49,6 +51,7 @@ public final class TabletActivity extends NativeActivity {
         if (isDestroyed() || online == available) return;
         online = available;
         Log.i(TAG,"network="+online);
+        diagnostics.event(0,0,Timeline.Event.NETWORK,online?1:0);
         for (VideoSession session : sessions.values()) session.networkChanged(online);
     }
 
@@ -113,6 +116,16 @@ public final class TabletActivity extends NativeActivity {
     public void tabletCommand(String data) {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing()) return;
+            if (data.startsWith("diagnostic:")) {
+                diagnostics.command(data.substring(11));
+                return;
+            }
+            if (data.startsWith("tap:")) {
+                String[] fields = data.split(":");
+                if (fields.length==3 && fields[2].matches("[0-9]{1,2}"))
+                    diagnostics.tap(fields[1],Integer.parseInt(fields[2]));
+                return;
+            }
             if (!data.startsWith("{")) {
                 TabletControls.apply(this, data);
                 return;
@@ -133,6 +146,7 @@ public final class TabletActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        diagnostics = new Diagnostics(this,sessions.values());
         connectivity = getSystemService(ConnectivityManager.class);
         online = connectivity.getActiveNetwork() != null;
         connectivity.registerDefaultNetworkCallback(connection,new Handler(getMainLooper()));
@@ -151,6 +165,15 @@ public final class TabletActivity extends NativeActivity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::routeBack);
         }
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        diagnostics.event(0,0,Timeline.Event.ROTATION,config.orientation);
+    }
+
+    @Override protected void onActivityResult(int code, int outcome, Intent data) {
+        if (!documents.result(code,outcome,data)) super.onActivityResult(code,outcome,data);
     }
 
     @Override public void onBackPressed() { routeBack(); }
@@ -193,7 +216,7 @@ public final class TabletActivity extends NativeActivity {
                     VideoSession session = old.remove(id);
                     if (session == null || session.generation != generation) {
                         if (session != null) session.release();
-                        session = new VideoSession(this, videos, id, generation, ++nextSession);
+                        session = new VideoSession(this, videos, id, generation, ++nextSession, item.getInt("slot"));
                         sessions.put(id,session);
                         session.start(item.getLong("room"), item.getInt("qn"));
                     }
@@ -215,6 +238,7 @@ public final class TabletActivity extends NativeActivity {
         signal(0, 0, "cancel");
         signal(0, 0, "background");
         active = false;
+        diagnostics.event(0,0,Timeline.Event.ACTIVE,0);
         for(VideoSession s:sessions.values()) s.foreground(false);
         syncSound();
         unregisterReceiver(unplugged);
@@ -227,6 +251,7 @@ public final class TabletActivity extends NativeActivity {
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged,filter,RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplugged,filter);
         active = true;
+        diagnostics.event(0,0,Timeline.Event.ACTIVE,1);
         signal(0, 0, "foreground");
         for(VideoSession s:sessions.values()) s.resumeOutput();
         syncSound();
@@ -236,6 +261,8 @@ public final class TabletActivity extends NativeActivity {
         connectivity.unregisterNetworkCallback(connection);
         for(VideoSession s:sessions.values()) s.release();
         sessions.clear();
+        diagnostics.close();
+        documents.close();
         abandon();
         if (catalog != null) catalog.close();
         resolver.shutdownNow();

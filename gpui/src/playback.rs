@@ -94,7 +94,7 @@ impl Wall {
                 let r = if self.fullscreen { cells(0)[0] } else { rect };
                 let track = self.audio.tracks[i];
                 Some(json!({
-                    "id":id, "room":id, "generation":p.refreshes, "qn":p.quality,
+                    "id":id, "room":id, "slot":i+1, "generation":p.refreshes, "qn":p.quality,
                     "paused":p.paused, "pagePause":away && self.audio.page == PageMode::Pause,
                     "audioOnly":away && self.audio.page == PageMode::AudioOnly,
                     "audible":self.audible(i), "volume":track.volume, "channel":track.channel,

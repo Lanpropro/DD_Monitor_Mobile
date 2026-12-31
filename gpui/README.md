@@ -83,7 +83,13 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 
 `run.cmd --gpui` 为指定模拟器编译、安装和启动。`run.cmd --gpui-arm64` 只构建，不自动写入真机。已授权的 ARM64 平板可通过 `powershell -File gpui/run.ps1 -Arm64 -Serial <设备序列号>` 明确指定。输出在 Cargo 目标目录的 `apk/<ABI>/ddmonitor-gpui.apk`。只用于内部验收。
 
+## 断网和诊断
+
+断网时留在原格，联网后只恢复需要播放的会话。遇到异常，从「我的 → 设置 → 更新与诊断」开始采样。可在导航旁标记，再回设置停止并预览。参见[诊断字段与样本](../docs/testing/diagnostics.md)和[断网恢复实测](../docs/testing/performance.md)。
+
 ## 工程边界
+
+- `Reconnect.java` 限制重试，`Timeline.java` 白名单记录事件，`Diagnostics.java` 采样和预览，`diagnostics.rs` 控制临时覆盖，`LocalDocuments.java` 对接系统文件选择器。
 
 - GPUI 0.3.0 和固定版本的 [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/tree/311927178ddaf611a997b2f0db39483d9f093350)。`viewer/design.rs` 和 `viewer/mine.rs` 分别负责共用控件及个人中心，`profile.rs` 与 `preference.rs` 维护页面状态与本机显示偏好。
 - `catalog.rs` 校验并保存名册，`following.rs` 管理请求代次、筛选和多选，`placement.rs` 生成并复核放置计划。`viewer/follows.rs`、`viewer/follow_panel.rs` 与 `viewer/follow_actions.rs` 分别处理列表、面板和操作。`android/BiliCatalog.java` 按需读取匿名资料和图片，`TabletControls.java` 承接原生输入。

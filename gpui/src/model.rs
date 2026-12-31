@@ -64,6 +64,7 @@ pub enum Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Diagnostic(crate::diagnostics::Control),
     Follow(crate::following::FollowAction),
     Audio(AudioAction),
     Gesture(GestureAction),
@@ -290,7 +291,7 @@ impl Wall {
                     }
                 }
             }
-            Action::RetrySave | Action::Follow(_) => (),
+            Action::Diagnostic(_) | Action::RetrySave | Action::Follow(_) => (),
             Action::Trial(test) => {
                 let count = test.min(2);
                 self.slots = [None; 16];

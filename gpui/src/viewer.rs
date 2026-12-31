@@ -70,6 +70,9 @@ const PAGES: [(Page, &str, &str); 3] = [
 
 struct Viewer {
     wall: Wall,
+    diagnostics: crate::diagnostics::Diagnostics,
+    touch_dot: Option<(f32, f32)>,
+    touch_timer: Option<Task<()>>,
     follows: Following,
     follow_press: Option<Task<()>>,
     photos: RefCell<follow_actions::Photos>,
@@ -119,7 +122,9 @@ impl Viewer {
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
                         } else if id == 0 {
-                            if generation != 0 {
+                            if let Some(report) = data.strip_prefix("diagnostics:") {
+                                view.diagnostics.update(report);
+                            } else if generation != 0 {
                                 view.follow_event(generation, &data, cx);
                                 if view.wall.overlay == Some(Overlay::Follow) {
                                     view.wake(cx)
@@ -165,6 +170,9 @@ impl Viewer {
         .detach();
         let mut view = Self {
             last_output: String::new(),
+            diagnostics: Default::default(),
+            touch_dot: None,
+            touch_timer: None,
             follows: Following::new(data_dir.as_deref()),
             follow_press: None,
             list: UniformListScrollHandle::new(),
@@ -310,6 +318,13 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Diagnostic(control) = action {
+            if let Some(command) = self.diagnostics.control(control) {
+                crate::video_bridge::command(command);
+            }
+            cx.notify();
+            return;
+        }
         if action != Action::Stay {
             self.cancel_gesture();
         }
@@ -381,19 +396,25 @@ impl Viewer {
                 }
             }
         }
+        let kind = match action {
+            Action::Pause => "Pause",
+            Action::Sound => "Sound",
+            Action::Refresh => "Refresh",
+            Action::Quality(_) => "Quality",
+            Action::Remove => "Remove",
+            Action::Fullscreen => "Fullscreen",
+            Action::Follow(_) => "Follow",
+            Action::Page(_) => "Page",
+            Action::Layout(_) => "Layout",
+            Action::Audio(_) => "Audio",
+            _ => "Control",
+        };
+        if self.diagnostics.active() && action != Action::Stay {
+            let slot = self.wall.selected.map_or(0, |i| i + 1);
+            crate::video_bridge::command(&format!("tap:{kind}:{slot}"));
+        }
         log::info!(
-            "tap {} page={:?} layout={} selected={:?} fullscreen={}",
-            match action {
-                Action::Pause => "Pause",
-                Action::Sound => "Sound",
-                Action::Refresh => "Refresh",
-                Action::Quality(_) => "Quality",
-                Action::Remove => "Remove",
-                Action::Fullscreen => "Fullscreen",
-                Action::Follow(_) => "Follow",
-                Action::Page(_) => "Page",
-                _ => "Control",
-            },
+            "tap {kind} page={:?} layout={} selected={:?} fullscreen={}",
             self.wall.page,
             self.wall.preset,
             self.wall.selected,
@@ -459,6 +480,9 @@ impl Viewer {
                 )))
             })
             .child(tap(tabs, Action::Stay, cx))
+            .when(on_wall && width >= 700. && self.diagnostics.active(), |e| {
+                e.child(self.mark_problem(width - 132., 4., cx))
+            })
     }
 
     fn dock(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
@@ -527,6 +551,7 @@ impl Viewer {
                 ))
                 .child(
                     at(width - 180., 8., 155., 44.)
+                        .when(self.diagnostics.active() && width < 1030., |e| e.hidden())
                         .flex()
                         .items_center()
                         .justify_end()
@@ -546,7 +571,35 @@ impl Viewer {
                         )),
                 );
         }
+        if self.diagnostics.active() && self.wall.page == Page::Wall && width >= 700. {
+            dock = dock.child(self.mark_problem(
+                if bar && width >= 1030. {
+                    width - 304.
+                } else if bar {
+                    width - 130.
+                } else {
+                    w + 12.
+                },
+                if bar { 8. } else { 6. },
+                cx,
+            ));
+        }
         tap(dock, Action::Stay, cx)
+    }
+
+    fn mark_problem(&self, x: f32, y: f32, cx: &Context<Self>) -> Div {
+        tap(
+            at(x, y, 108., 44.)
+                .rounded(px(10.))
+                .bg(rgb(0x18566b))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.overlay_guard())
+                .child(label("●  标记问题", 14., WHITE)),
+            Action::Diagnostic(crate::diagnostics::Control::Mark),
+            cx,
+        )
     }
 
     fn drawer(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
@@ -751,6 +804,27 @@ impl Viewer {
             });
         if let Some(p) = self.wall.slots[i] {
             if p.live.is_some() {
+                if self.diagnostics.active() {
+                    let stats = self.diagnostics.label(i);
+                    if self.diagnostics.bounds {
+                        tile = tile.border_1().border_color(rgb(0x7ee8ac));
+                    }
+                    if !stats.is_empty() {
+                        tile = tile.child(
+                            div()
+                                .absolute()
+                                .left(px(8.))
+                                .top(px(top + if controls { 60. } else { 6. }))
+                                .px(px(6.))
+                                .py(px(4.))
+                                .bg(rgba(0x15171ce6))
+                                .rounded(px(5.))
+                                .max_w(px((w * r.w - 24.).max(0.)))
+                                .text_size(px(12.))
+                                .child(stats),
+                        );
+                    }
+                }
                 let hint = self.wall.status[p.room].hint();
                 if !hint.is_empty() {
                     tile = tile.child(
@@ -1345,6 +1419,21 @@ impl Render for Viewer {
                 cx.listener(|view, _, _, cx| view.activate(Action::Stay, cx)),
             )
             .child(events)
+            .when(
+                self.diagnostics.active() && self.wall.page == Page::Wall,
+                |mut root| {
+                    if let Some((x, y)) = self.touch_dot.filter(|_| self.diagnostics.touch) {
+                        root = root.child(
+                            at(x - 12., y - 12., 24., 24.)
+                                .rounded_full()
+                                .bg(rgba(0x2dc6ff90))
+                                .border_1()
+                                .border_color(rgb(WHITE)),
+                        );
+                    }
+                    root
+                },
+            )
             .when(
                 self.visible && self.wall.page == Page::Wall && !self.wall.drawer_open(),
                 |root| {

@@ -16,6 +16,9 @@ import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DecoderCounters;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import static io.github.lanpropro.ddmonitor.gpui.Timeline.Event.*;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import org.json.JSONObject;
 import java.util.concurrent.Future;
@@ -23,7 +26,10 @@ import java.util.concurrent.Future;
 final class VideoSession implements Player.Listener {
     final long id;
     final int generation;
-    private final int session;
+    final int session;
+    int slot;
+    private int decoder, rendered, buffered;
+    private long sampledAt, lookupMs;
     private final Reconnect reconnect = new Reconnect();
     private final Runnable retry = this::retryIfDue;
     private int request;
@@ -52,8 +58,9 @@ final class VideoSession implements Player.Listener {
     private final Runnable recoverLive = this::recoverLiveWindow;
     private float aspect = 16f / 9f;
 
-    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation, int session) {
+    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation, int session, int slot) {
         this.session = session;
+        this.slot = slot;
         this.id = id;
         this.generation = generation;
         this.activity = activity;
@@ -62,6 +69,35 @@ final class VideoSession implements Player.Listener {
         texture = new TextureView(activity);
         clip.addView(texture,1,1);
         parent.addView(clip,1,1);
+        measure(CREATE,generation);
+    }
+
+    private void measure(Timeline.Event event, long... values) {
+        activity.diagnostics.event(session,slot,event,values);
+    }
+
+    JSONObject sample(long now, long previous) {
+        JSONObject result = new JSONObject();
+        try {
+            result.put("slot",slot).put("decoder",decoder).put("lookup",lookupMs);
+            if (player == null) return result;
+            DecoderCounters counts = player.getVideoDecoderCounters();
+            if (counts == null) return result;
+            counts.ensureUpdated();
+            int frames = counts.renderedOutputBufferCount;
+            long elapsed = sampledAt == previous && previous != 0 ? now - previous : 0;
+            int delta = frames - rendered;
+            int fps = elapsed > 0 && delta >= 0 ? (int)Math.round(delta * 1000.0 / elapsed) : -1;
+            VideoSize size = player.getVideoSize();
+            long bufferedMs = player.getTotalBufferedDuration();
+            measure(OUTPUT,size.width,size.height,decoder,frames,counts.droppedBufferCount,
+                buffered,bufferedMs,elapsed,fps,source == null ? 0 : source.current,source != null && source.hls ? 1 : 0);
+            result.put("fps",fps).put("width",size.width).put("height",size.height)
+                .put("dropped",counts.droppedBufferCount).put("buffer",bufferedMs);
+            sampledAt = now;
+            rendered = frames;
+        } catch (org.json.JSONException ignored) {}
+        return result;
     }
 
     private void trace(String event) {
@@ -72,6 +108,7 @@ final class VideoSession implements Player.Listener {
     private void emit(String state) {
         if (closed) return;
         trace(state);
+        activity.diagnostics.state(session,slot,state);
         try {
             JSONObject event = new JSONObject().put("state",state);
             if (source != null) event.put("current",source.current).put("qualities",source.qualities);
@@ -91,8 +128,10 @@ final class VideoSession implements Player.Listener {
         cdn = 0;
         int token = ++request;
         requestedAt = SystemClock.elapsedRealtime();
+        lookupMs = 0;
         this.room = room;
         quality = qn;
+        measure(REQUEST,generation,token,qn);
         if (!activity.connected()) {
             failed(false);
             return;
@@ -115,12 +154,16 @@ final class VideoSession implements Player.Listener {
                         return;
                     }
                     source = result;
+                    lookupMs = SystemClock.elapsedRealtime()-requestedAt;
+                    measure(RESOLVED,token,lookupMs,source.current,source.hls?1:0);
                     trace("resolved qn="+source.current+" hls="+source.hls);
                     play();
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     if (closed || token != request) return;
+                    measure(LOOKUP_FAILED,token,SystemClock.elapsedRealtime()-requestedAt,
+                        e instanceof SecurityException?1:e instanceof BiliSource.NoSource?2:e instanceof java.io.IOException?3:4);
                     trace("lookup failed "+e.getClass().getSimpleName());
                     if (e instanceof SecurityException) emit("denied");
                     else if (e instanceof BiliSource.NoSource) emit("unavailable");
@@ -160,9 +203,11 @@ final class VideoSession implements Player.Listener {
         if (closed) return;
         Reconnect.Step step = reconnect.take(SystemClock.elapsedRealtime(),activity.connected(),active,paused,pagePause);
         if (step == Reconnect.Step.RESOLVE) {
+            measure(RETRY_SOURCE);
             trace("retry resolve");
             start(room,quality);
         } else if (step == Reconnect.Step.CDN) {
+            measure(RETRY_CDN,cdn+1);
             trace("retry CDN");
             cdn++;
             play();
@@ -175,6 +220,19 @@ final class VideoSession implements Player.Listener {
             player = new ExoPlayer.Builder(activity,channel.renderers(activity))
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(activity).setDataSourceFactory(http)).build();
             player.addListener(this);
+            player.addAnalyticsListener(new AnalyticsListener() {
+                @Override public void onVideoDecoderInitialized(EventTime time,String name,long timestamp,long duration) {
+                    if (closed) return;
+                    // Classify only known codec families. Do not export vendor names.
+                    decoder = name.startsWith("c2.android.") || name.startsWith("OMX.google.") ? 1 :
+                        name.startsWith("c2.goldfish.") ? 2 : 3;
+                    sampledAt = 0;
+                    measure(VIDEO,decoder,duration);
+                }
+                @Override public void onAudioDecoderInitialized(EventTime time,String name,long timestamp,long duration) {
+                    if (!closed) measure(AUDIO,duration);
+                }
+            });
             player.setVideoTextureView(texture);
             trace("player="+System.identityHashCode(player));
         }
@@ -190,6 +248,11 @@ final class VideoSession implements Player.Listener {
     }
 
     void update(JSONObject item, boolean foreground) throws Exception {
+        int next = item.getInt("slot");
+        if (next != slot || width != item.getInt("w") || height != item.getInt("h")) {
+            slot = next;
+            measure(BIND,item.getInt("w"),item.getInt("h"));
+        }
         x = item.getInt("x");
         y = item.getInt("y");
         width = item.getInt("w");
@@ -203,6 +266,9 @@ final class VideoSession implements Player.Listener {
         volume = item.getBoolean("audible") ? item.getInt("volume") / 100f : 0;
         channel.route = item.getString("channel");
         boolean only = item.getBoolean("audioOnly");
+        if (paused != wasPaused || pagePause != wasPagePaused || only != audioOnly) {
+            measure(INTENT,paused?1:0,pagePause?1:0,only?1:0);
+        }
         if (only != audioOnly) {
             audioOnly = only;
             if (player != null) setTracks();
@@ -325,9 +391,11 @@ final class VideoSession implements Player.Listener {
     @Override public void onIsPlayingChanged(boolean playing) {
         recovery.playingChanged(playing);
         reconnect.playing(SystemClock.elapsedRealtime(),playing);
+        measure(PLAYING,playing?1:0,player.getVolume()>0?1:0);
         trace("playing="+playing+" audio="+(player.getAudioFormat()!=null)+" volume="+player.getVolume());
     }
     @Override public void onPlaybackStateChanged(int state) {
+        if (state==Player.STATE_BUFFERING && !closed) measure(BUFFERING,++buffered);
         if (state==Player.STATE_ENDED && !closed) {
             recovery.cancel();
             // Only an authoritative offline response may display the waiting state.
@@ -343,11 +411,13 @@ final class VideoSession implements Player.Listener {
         if (closed || source == null) return;
         LiveWindowRecovery.Action action = recovery.take(SystemClock.elapsedRealtime(),active,paused,pagePause);
         if (action == LiveWindowRecovery.Action.SEEK) {
+            measure(RECOVER_LIVE,cdn);
             trace("live recovery seek");
             player.seekToDefaultPosition();
             player.prepare();
             activity.syncSound();
         } else if (action == LiveWindowRecovery.Action.NEXT_CDN) {
+            measure(RETRY_CDN,cdn+1);
             trace("live recovery next CDN");
             cdn++;
             play();
@@ -356,6 +426,7 @@ final class VideoSession implements Player.Listener {
 
     @Override public void onPlayerError(PlaybackException error) {
         if (closed || source == null) return;
+        measure(PLAYER_ERROR,error.errorCode);
         trace("media error="+error.getErrorCodeName());
         main.removeCallbacks(recoverLive);
         int cdnCount = Math.min(source.urls.size(),3);
@@ -390,6 +461,7 @@ final class VideoSession implements Player.Listener {
             player.release();
         }
         parent.removeView(clip);
+        measure(RELEASE);
         trace("released");
     }
 }

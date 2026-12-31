@@ -345,13 +345,44 @@ impl Viewer {
                         ))
                 }
                 Some(8) => {
-                    body = body
-                        .child(note("DD Monitor · GPUI 平板开发预览"))
-                        .child(row(
-                            "控件展示中心",
-                            "开发版",
-                            Action::Profile(Open(Section::Gallery)),
-                        ))
+                    use crate::diagnostics::Control as D;
+                    let d = &self.diagnostics;
+                    let a = Action::Diagnostic;
+                    body = body.child(note(&format!(
+                        "DD Monitor · {}　平板内部测试　　{}",
+                        env!("CARGO_PKG_VERSION"),
+                        d.message()
+                    )));
+                    if d.active() {
+                        body = body
+                            .child(row(
+                                "标记当前时间",
+                                &format!("已记录 {} 条", d.count()),
+                                a(D::Mark),
+                            ))
+                            .child(row("停止采样", "保留本次记录", a(D::Stop)))
+                            .child(switch("显示每路帧率和丢帧", d.fps, a(D::Fps)))
+                            .child(switch("显示分辨率和解码类型", d.decoder, a(D::Decoder)))
+                            .child(switch("显示取流和缓冲时间", d.network, a(D::Network)))
+                            .child(switch("显示画面边界", d.bounds, a(D::Bounds)))
+                            .child(switch("提示直播墙触摸位置", d.touch, a(D::Touch)));
+                    } else if d.count() > 0 {
+                        body = body
+                            .child(row(
+                                "预览诊断记录",
+                                &format!("{} 条 · 可另存为文件", d.count()),
+                                a(D::Preview),
+                            ))
+                            .child(row("清除本次记录", "仅清除内存中的报告", a(D::Clear)));
+                    } else {
+                        body=body.child(row("开始诊断","仅在本机采样",a(D::Begin)))
+                            .child(note("记录播放阶段、格位和系统状态，不记录房间号、账号或弹幕。最多保留最近 2048 条。停止后可预览和另存，退出进程后清空。"));
+                    }
+                    body = body.child(row(
+                        "控件展示中心",
+                        "开发版",
+                        Action::Profile(Open(Section::Gallery)),
+                    ))
                 }
                 _ => body = body.child(note("此分类将在对应功能接入后开放设置。")),
             },

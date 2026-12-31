@@ -368,6 +368,23 @@ impl Viewer {
         let (w, h) = size(window);
         let (x, y) = xy(e.position);
         if e.phase == TouchPhase::Started {
+            if self.diagnostics.touch
+                && self.wall.page == Page::Wall
+                && self.wall.overlay.is_none()
+                && !self.wall.drawer_open()
+            {
+                self.touch_dot = Some((x, y));
+                self.touch_timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(420))
+                        .await;
+                    let _ = this.update(cx, |v, cx| {
+                        v.touch_dot = None;
+                        cx.notify()
+                    });
+                }));
+                cx.notify();
+            }
             if self.wall.page == Page::Follows || self.follows.panel == Some(FollowPanel::Picker) {
                 self.hold_follow_order(cx);
             }
