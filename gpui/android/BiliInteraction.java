@@ -4,9 +4,7 @@ import java.io.IOException;
 import java.util.HashSet;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Call;
-import okhttp3.Cookie;
 import okhttp3.FormBody;
-import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -14,7 +12,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class BiliInteraction implements ChatDrafts.Sender {
-    private static final String QR="https://passport.bilibili.com/x/passport-login/web/qrcode/";
     private static final String API="https://api.bilibili.com/x/";
     private static final String ORIGIN="https://live.bilibili.com";
     private static final String SEND="https://api.live.bilibili.com/msg/send";
@@ -22,7 +19,7 @@ final class BiliInteraction implements ChatDrafts.Sender {
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
         .callTimeout(12,TimeUnit.SECONDS).build();
     private volatile Call current;
-    private String session="", csrf="", device="";
+
     void cancel() {
         Call call=current;
         if (call!=null) call.cancel();
@@ -32,7 +29,7 @@ final class BiliInteraction implements ChatDrafts.Sender {
             .header("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
             .header("Referer","https://www.bilibili.com/");
     }
-    private JSONObject execute(Request request,boolean collect) throws Exception {
+    private JSONObject execute(Request request) throws Exception {
         Call call=client.newCall(request);
         current=call;
         try (Response response=call.execute()) {
@@ -41,45 +38,18 @@ final class BiliInteraction implements ChatDrafts.Sender {
             JSONObject j=new JSONObject(response.body().string());
             int code=j.getInt("code");
             if (code==-101 || code==-111) throw new SecurityException();
-            if (collect && code==0 && j.getJSONObject("data").getInt("code")==0) {
-                for (Cookie c:Cookie.parseAll(request.url(),response.headers())) {
-                    if (!"bilibili.com".equals(c.domain()) || !"/".equals(c.path()) || c.expiresAt()<=System.currentTimeMillis()) continue;
-                    if ("SESSDATA".equals(c.name())) session=c.value();
-                    if ("bili_jct".equals(c.name())) csrf=c.value();
-                    if ("buvid3".equals(c.name())) device=c.value();
-                }
-            }
             return j;
         } finally { current=null; }
     }
-    private JSONObject data(Request req,boolean collect) throws Exception {
-        JSONObject j=execute(req,collect);
+    private JSONObject data(Request req) throws Exception {
+        JSONObject j=execute(req);
         if (j.getInt("code")!=0) throw new IOException("Bilibili API");
         return j.getJSONObject("data");
     }
-    void forget() { session=""; csrf=""; device=""; }
-    JSONObject generate() throws Exception {
-        forget();
-        JSONObject result=data(request(QR+"generate").build(),false);
-        HttpUrl link=HttpUrl.get(result.getString("url"));
-        if (!link.isHttps() || link.port()!=443 || !link.username().isEmpty() || !link.password().isEmpty()
-                || !(link.host().equals("bilibili.com") || link.host().endsWith(".bilibili.com"))
-                || result.getString("qrcode_key").isEmpty()) throw new IOException("Invalid login target");
-        return result;
-    }
-    int poll(String key) throws Exception {
-        HttpUrl url=HttpUrl.get(QR+"poll").newBuilder().addQueryParameter("qrcode_key",key).build();
-        return data(request(url.toString()).build(),true).getInt("code");
-    }
-    AccountBook.User signedIn() throws Exception {
-        try {
-            return verify(new AccountBook.User(1,"pending",session,csrf,device),false);
-        } finally { forget(); }
-    }
-    AccountBook.User verify(AccountBook.User user,boolean match) throws Exception {
-        JSONObject result=data(request(API+"web-interface/nav").header("Cookie",user.header()).build(),false);
+    AccountBook.User verify(AccountBook.User user) throws Exception {
+        JSONObject result=data(request(API+"web-interface/nav").header("Cookie",user.header()).build());
         long id=result.getLong("mid");
-        if (!result.optBoolean("isLogin") || result.isNull("uname") || (match && user.id!=id))
+        if (!result.optBoolean("isLogin") || result.isNull("uname") || user.id!=id)
             throw new SecurityException();
         return new AccountBook.User(id,result.getString("uname"),user.session,user.csrf,user.device);
     }
@@ -100,12 +70,12 @@ final class BiliInteraction implements ChatDrafts.Sender {
             .header("Referer",ORIGIN+"/"+room).build();
     }
     @Override public boolean post(AccountBook.User user,long room,String text) throws Exception {
-        return ChatDrafts.accepted(execute(message(user,room,text),false));
+        return ChatDrafts.accepted(execute(message(user,room,text)));
     }
     JSONObject follows(AccountBook.User user,int page) throws Exception {
         if (page<=0) throw new IllegalArgumentException();
         JSONObject data=data(request(API+"relation/followings?vmid="+user.id+"&pn="+page+"&ps=50&order=desc")
-            .header("Cookie",user.header()).build(),false);
+            .header("Cookie",user.header()).build());
         JSONArray list=data.getJSONArray("list");
         if(list.length()>50) throw new IOException("Too many records");
         StringBuilder path=new StringBuilder("/room/v1/Room/get_status_info_by_uids?");

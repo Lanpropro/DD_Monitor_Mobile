@@ -11,7 +11,29 @@ public final class AccountTest {
     static void check(boolean value) {
         if (!value) throw new AssertionError();
     }
+    private static void externalDestinations() {
+        BiliDestination login=BiliDestination.login();
+        check(login.deepLink==null && "https://passport.bilibili.com/h5-app/passport/login".equals(login.web));
+        check("https://space.bilibili.com/100".equals(BiliDestination.profile(100).web));
+        BiliDestination room=BiliDestination.room(12345678901L);
+        check("https://live.bilibili.com/12345678901".equals(room.web));
+        check("bilibili://live/12345678901".equals(room.deepLink));
+        for (long bad:new long[]{-1,0,1000000000000L}) {
+            try { BiliDestination.room(bad); throw new AssertionError(); }
+            catch(IllegalArgumentException expected) {}
+        }
+        java.util.List<String> tried=new java.util.ArrayList<>();
+        check(room.openApp((app,url)->{
+            tried.add(app+" "+url);
+            return app.equals("tv.danmaku.bilibilihd");
+        }));
+        check(tried.size()==3 && tried.get(0).equals("tv.danmaku.bili "+room.deepLink)
+            && tried.get(1).equals("tv.danmaku.bili "+room.web));
+        check(!login.openApp((app,url)->{ check(url==null); return false; }));
+        check(room.openApp((app,url)->{ check(url.equals(room.deepLink)); return true; }));
+    }
     public static void main(String[] args) throws Exception {
+        externalDestinations();
         AccountBook.User a=new AccountBook.User(101,"Alice","fixture-A","form-A",""),
                          b=new AccountBook.User(102,"Bob","fixture-B","form-B","fixture-device");
         AccountBook.Storage store=book->check(AccountBook.decode(book.encode()).active().id==book.active().id);

@@ -237,7 +237,7 @@ impl Viewer {
             };
             list = list.child(self.mon_row(name, &value, M::Set(index, field), t, cx));
         }
-        if let Some(i) = index {
+        if let Some(i) = index.filter(|_| self.accounts.user.count > 0) {
             list = list.child(self.mon_row(
                 "首选发言身份",
                 "查看或选择",

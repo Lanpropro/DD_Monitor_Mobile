@@ -158,7 +158,7 @@ impl Viewer {
         let id = p.and_then(|p| p.live).map(canonical);
         if tab == 0 {
             if let Some(p) = p.filter(|_| self.wall.page == Page::Wall) {
-                let status = id.map_or("演示", |id| self.chat.status(id));
+                let status = id.map_or("本地", |id| self.chat.status(id));
                 list = list
                     .child(note(&format!("{}　·　{status}", self.room_name(&p))))
                     .child(switch("画面内滚动", p.comments, Action::Comments));
@@ -172,9 +172,13 @@ impl Viewer {
                     if let Some(slot) = self.wall.selected {
                         let user = &self.accounts.user.current;
                         list = list.child(row(
-                            "发送弹幕",
                             if user.is_empty() {
-                                "扫码登录"
+                                "去 B 站发言"
+                            } else {
+                                "发送弹幕"
+                            },
+                            if user.is_empty() {
+                                "客户端或网页"
                             } else {
                                 user
                             },
@@ -456,7 +460,7 @@ impl Viewer {
                                     "第 {} 格　·　{}",
                                     i + 1,
                                     if self.accounts.user.current.is_empty() {
-                                        "登录发弹幕".into()
+                                        "去 B 站发言".into()
                                     } else {
                                         format!("{} 说点什么…", self.accounts.user.current)
                                     }

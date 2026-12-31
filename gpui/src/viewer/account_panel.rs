@@ -83,31 +83,26 @@ impl Viewer {
                 .p(px(9.))
                 .child(text)
         };
-        let mut body = div().w_full().flex().flex_col().gap(px(10.));
+        let mut body = div().w_full().flex().flex_col().gap(px(10.))
+            .child(line(
+                if user.current.is_empty() { "游客观看" } else { &user.current },
+                "前往 B 站登录",
+                A::Login,
+            ))
+            .child(note("可用本机哔哩哔哩或浏览器登录。登录状态仅留在 B 站，不会自动导入 DD。看直播、读弹幕和管理本地关注均可使用游客身份。".into()));
         if user.blocked {
             return body
-                .child(note(
-                    "无法读取本机凭据，已保留原文件。仍可使用游客观看。".into(),
-                ))
+                .child(note("无法读取本机凭据，已保留原文件。".into()))
                 .child(line("重新读取本机账号", "重试", A::Load));
         }
-        body = body.child(line(
-            if user.current.is_empty() {
-                "以游客身份观看"
-            } else {
-                &user.current
-            },
-            "扫码添加 B 站账号",
-            A::Login,
-        ));
         if user.count > 0 {
             body = body.child(line(
                 "切换、设置展示身份或退出",
                 &format!("{} 个本机账号", user.count),
                 A::Manage,
-            ))
+            ));
+            body = body.child(note("已有本机账号仍可用于互动和手动读取关注。切回游客可保留账号，退出会移除本机凭据，本版暂时无法重新添加。".into()));
         }
-        body=body.child(note("账号仅用于互动和手动读取关注。个人中心展示的身份可独立选择。匿名播放、本地分组与平台关注互不影响。".into()));
         if user.current.is_empty() {
             return body;
         }
