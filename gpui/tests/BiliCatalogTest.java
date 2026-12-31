@@ -104,6 +104,11 @@ public final class BiliCatalogTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (BiliSource.live(0) || !BiliSource.live(1) || BiliSource.live(2)) throw new AssertionError();
+        try {
+            BiliSource.live(9);
+            throw new AssertionError("unknown state treated as offline");
+        } catch (java.io.IOException expected) {}
         metadata();
         thumbnails();
         batchRows();

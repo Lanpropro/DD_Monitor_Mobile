@@ -382,11 +382,21 @@ impl Viewer {
             }
         }
         log::info!(
-            "tap {action:?} page={:?} layout={} selected={:?} overlay={:?} fullscreen={}",
+            "tap {} page={:?} layout={} selected={:?} fullscreen={}",
+            match action {
+                Action::Pause => "Pause",
+                Action::Sound => "Sound",
+                Action::Refresh => "Refresh",
+                Action::Quality(_) => "Quality",
+                Action::Remove => "Remove",
+                Action::Fullscreen => "Fullscreen",
+                Action::Follow(_) => "Follow",
+                Action::Page(_) => "Page",
+                _ => "Control",
+            },
             self.wall.page,
             self.wall.preset,
             self.wall.selected,
-            self.wall.overlay,
             self.wall.fullscreen
         );
         self.wake(cx);
@@ -1316,6 +1326,11 @@ impl Render for Viewer {
             )
             .font_family("Noto Sans CJK SC")
             .text_color(rgb(WHITE))
+            // GPUI Mobile skips empty scenes. Keep a quad in the existing 3 dp gutter
+            // so the last loading mask and auto-hidden controls are actually cleared.
+            .when(self.wall.page == Page::Wall, |root| {
+                root.child(at(0., 0., 1., 1.).bg(rgb(0x101114)))
+            })
             .child(body)
             .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape"

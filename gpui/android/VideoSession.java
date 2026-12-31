@@ -23,6 +23,11 @@ import java.util.concurrent.Future;
 final class VideoSession implements Player.Listener {
     final long id;
     final int generation;
+    private final int session;
+    private final Reconnect reconnect = new Reconnect();
+    private final Runnable retry = this::retryIfDue;
+    private int request;
+    private long requestedAt;
     private final TabletActivity activity;
     private final FrameLayout parent;
     private final FrameLayout clip;
@@ -39,7 +44,7 @@ final class VideoSession implements Player.Listener {
     private int quality;
     private boolean waiting;
     private final Runnable checkRoom = () -> {
-        if (!closed && active && waiting) start(room,quality);
+        if (!closed && active && waiting && !paused && !pagePause) start(room,quality);
     };
     private int x, y, width, height, cdn;
     private final LiveWindowRecovery recovery = new LiveWindowRecovery();
@@ -47,7 +52,8 @@ final class VideoSession implements Player.Listener {
     private final Runnable recoverLive = this::recoverLiveWindow;
     private float aspect = 16f / 9f;
 
-    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation) {
+    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation, int session) {
+        this.session = session;
         this.id = id;
         this.generation = generation;
         this.activity = activity;
@@ -59,7 +65,7 @@ final class VideoSession implements Player.Listener {
     }
 
     private void trace(String event) {
-        Log.i(TabletActivity.TAG,"session="+id+" gen="+generation+" ms="+
+        Log.i(TabletActivity.TAG,"session="+session+" gen="+generation+" ms="+
             (SystemClock.elapsedRealtime()-started)+" "+event);
     }
 
@@ -78,14 +84,27 @@ final class VideoSession implements Player.Listener {
     void start(long room, int qn) {
         waiting = false;
         main.removeCallbacks(checkRoom);
+        main.removeCallbacks(retry);
+        main.removeCallbacks(recoverLive);
+        recovery.cancel();
+        source = null;
+        cdn = 0;
+        int token = ++request;
+        requestedAt = SystemClock.elapsedRealtime();
         this.room = room;
         quality = qn;
+        if (!activity.connected()) {
+            failed(false);
+            return;
+        }
         emit("checking");
+        trace("request="+token);
         lookup = activity.resolver.submit(() -> {
             try {
                 BiliSource result = BiliSource.resolve(room,qn);
                 main.post(() -> {
-                    if (closed) return;
+                    if (closed || token != request) return;
+                    trace("lookupMs="+(SystemClock.elapsedRealtime()-requestedAt));
                     if (result == null) {
                         source = null;
                         cdn = 0;
@@ -100,10 +119,54 @@ final class VideoSession implements Player.Listener {
                     play();
                 });
             } catch (Exception e) {
-                trace("lookup failed "+e.getClass().getSimpleName());
-                main.post(() -> emit("error"));
+                main.post(() -> {
+                    if (closed || token != request) return;
+                    trace("lookup failed "+e.getClass().getSimpleName());
+                    if (e instanceof SecurityException) emit("denied");
+                    else if (e instanceof BiliSource.NoSource) emit("unavailable");
+                    else failed(false);
+                });
             }
         });
+    }
+
+    private void failed(boolean tryCdn) {
+        reconnect.failed(SystemClock.elapsedRealtime(),activity.connected(),cdn,
+            tryCdn && source != null ? Math.min(source.urls.size(),3) : 0);
+        emit(!activity.connected() ? "offline" : reconnect.pending() ? "retry" : "error");
+        activity.syncSound();
+        scheduleRetry();
+    }
+
+    void networkChanged(boolean available) {
+        if (!available) {
+            if (reconnect.pending()) emit("offline");
+        } else if (reconnect.restored(SystemClock.elapsedRealtime())) {
+            emit("retry");
+            scheduleRetry();
+        } else if (waiting) {
+            checkRoom.run();
+        }
+    }
+
+    private void scheduleRetry() {
+        main.removeCallbacks(retry);
+        if (reconnect.pending() && activity.connected() && active && !paused && !pagePause) {
+            main.postDelayed(retry,reconnect.delay(SystemClock.elapsedRealtime()));
+        }
+    }
+
+    private void retryIfDue() {
+        if (closed) return;
+        Reconnect.Step step = reconnect.take(SystemClock.elapsedRealtime(),activity.connected(),active,paused,pagePause);
+        if (step == Reconnect.Step.RESOLVE) {
+            trace("retry resolve");
+            start(room,quality);
+        } else if (step == Reconnect.Step.CDN) {
+            trace("retry CDN");
+            cdn++;
+            play();
+        } else scheduleRetry();
     }
 
     private void play() {
@@ -133,6 +196,7 @@ final class VideoSession implements Player.Listener {
         height = item.getInt("h");
         zoom = (float)item.getDouble("zoom");
         fit();
+        boolean wasPaused = paused;
         boolean wasPagePaused = pagePause;
         paused = item.getBoolean("paused");
         pagePause = item.getBoolean("pagePause");
@@ -143,7 +207,9 @@ final class VideoSession implements Player.Listener {
             audioOnly = only;
             if (player != null) setTracks();
         }
-        if (wasPagePaused && !pagePause && !paused && player != null && player.isCurrentMediaItemLive()) {
+        boolean resumed = (wasPagePaused || wasPaused) && !pagePause && !paused;
+        if (resumed && waiting) checkRoom.run();
+        if (resumed && !reconnect.pending() && player != null && player.isCurrentMediaItemLive()) {
             player.seekToDefaultPosition();
         }
         if (!paused) restoreStillWhenVisible = false;
@@ -230,6 +296,7 @@ final class VideoSession implements Player.Listener {
         if (!active) main.removeCallbacks(checkRoom);
         if (resumed && waiting) checkRoom.run();
         if (!active || !paused) waitingForStill = false;
+        scheduleRetry();
         if (player == null) return;
         if (resumed && source != null && !paused && !pagePause && player.isCurrentMediaItemLive()) player.seekToDefaultPosition();
         player.setPlayWhenReady(active && !paused && !pagePause);
@@ -257,6 +324,7 @@ final class VideoSession implements Player.Listener {
     }
     @Override public void onIsPlayingChanged(boolean playing) {
         recovery.playingChanged(playing);
+        reconnect.playing(SystemClock.elapsedRealtime(),playing);
         trace("playing="+playing+" audio="+(player.getAudioFormat()!=null)+" volume="+player.getVolume());
     }
     @Override public void onPlaybackStateChanged(int state) {
@@ -291,7 +359,12 @@ final class VideoSession implements Player.Listener {
         trace("media error="+error.getErrorCodeName());
         main.removeCallbacks(recoverLive);
         int cdnCount = Math.min(source.urls.size(),3);
-        if (error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+        if (error.errorCode >= PlaybackException.ERROR_CODE_DECODER_INIT_FAILED && error.errorCode < 5000) {
+            emit("decoder");
+            activity.syncSound();
+            return;
+        }
+        if (error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && activity.connected()) {
             long delay = recovery.schedule(SystemClock.elapsedRealtime(),cdn,cdnCount);
             if (delay > 0) {
                 trace("live recovery delay="+delay);
@@ -300,13 +373,10 @@ final class VideoSession implements Player.Listener {
             }
         } else {
             recovery.cancel();
-            if (++cdn < cdnCount) {
-                main.postDelayed(() -> { if (!closed) play(); }, 500L * cdn);
-                return;
-            }
+            failed(true);
+            return;
         }
-        emit("error");
-        activity.syncSound();
+        failed(false);
     }
 
     void release() {

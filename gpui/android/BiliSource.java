@@ -55,9 +55,17 @@ final class BiliSource {
         return response.getJSONObject("data");
     }
 
+    static boolean live(int status) throws IOException {
+        if (status == 0 || status == 2) return false;
+        if (status != 1) throw new IOException("Unknown live state");
+        return true;
+    }
+
+    static final class NoSource extends IOException {}
+
     static BiliSource resolve(long room, int qn) throws Exception {
         JSONObject info = request("/room/v1/Room/room_init?id=" + room);
-        if (info.getInt("live_status") != 1) return null;
+        if (!live(info.getInt("live_status"))) return null;
         long id = info.getLong("room_id");
         String path = "/xlive/app-room/v2/index/getRoomPlayInfo?appkey=iVGUTjsxvpLeuDCf&build=6250300"
             + "&c_locale=zh_CN&channel=bili&codec=0&device=android&device_name=MuMu&dolby=1&format=0%2C2"
@@ -105,6 +113,6 @@ final class BiliSource {
                 }
             }
         }
-        throw new IOException("No AVC source");
+        throw new NoSource();
     }
 }

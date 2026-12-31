@@ -8,7 +8,10 @@ import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Bundle;
+import android.os.Handler;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
@@ -29,6 +32,25 @@ public final class TabletActivity extends NativeActivity {
     private FrameLayout videos;
     private boolean active;
     static native void signal(long id, int generation, String status);
+
+    private ConnectivityManager connectivity;
+    private boolean online;
+    private int nextSession;
+    private final ConnectivityManager.NetworkCallback connection = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(Network network) { networkState(true); }
+        // The default callback already knows when no replacement is available.
+        // A synchronous query here can still return the disappearing network.
+        @Override public void onLost(Network network) { networkState(false); }
+    };
+
+    boolean connected() { return online; }
+
+    private void networkState(boolean available) {
+        if (isDestroyed() || online == available) return;
+        online = available;
+        Log.i(TAG,"network="+online);
+        for (VideoSession session : sessions.values()) session.networkChanged(online);
+    }
 
     private AudioManager audio;
     private AudioFocusRequest focus;
@@ -111,6 +133,9 @@ public final class TabletActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        connectivity = getSystemService(ConnectivityManager.class);
+        online = connectivity.getActiveNetwork() != null;
+        connectivity.registerDefaultNetworkCallback(connection,new Handler(getMainLooper()));
         audio = getSystemService(AudioManager.class);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(new AudioAttributes.Builder()
@@ -168,7 +193,7 @@ public final class TabletActivity extends NativeActivity {
                     VideoSession session = old.remove(id);
                     if (session == null || session.generation != generation) {
                         if (session != null) session.release();
-                        session = new VideoSession(this, videos, id, generation);
+                        session = new VideoSession(this, videos, id, generation, ++nextSession);
                         sessions.put(id,session);
                         session.start(item.getLong("room"), item.getInt("qn"));
                     }
@@ -208,6 +233,7 @@ public final class TabletActivity extends NativeActivity {
     }
 
     @Override protected void onDestroy() {
+        connectivity.unregisterNetworkCallback(connection);
         for(VideoSession s:sessions.values()) s.release();
         sessions.clear();
         abandon();

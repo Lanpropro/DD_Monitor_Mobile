@@ -24,6 +24,11 @@ impl Status {
             "frame" => "",
             "waiting" => "尚未开播 · 等待中",
             "loading" => "视频加载中",
+            "offline" => "网络已断开 · 联网后继续",
+            "retry" => "连接中断 · 正在重连",
+            "denied" => "平台限制访问 · 请检查登录状态",
+            "unavailable" => "暂无可用画质 · 请稍后刷新",
+            "decoder" => "解码失败 · 请降低画质或减少路数",
             "error" => "连接失败 · 点刷新重试",
             _ => "正在获取直播源",
         }
@@ -106,6 +111,33 @@ impl Wall {
 mod tests {
     use super::*;
     use crate::model::Action::*;
+    #[test]
+    fn only_confirmed_end_displays_waiting() {
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        let p = w.slots[0].unwrap();
+        let outputs = w.outputs(1280., 800., 2., true);
+        for state in [
+            "offline",
+            "retry",
+            "denied",
+            "decoder",
+            "unavailable",
+            "error",
+            "waiting",
+        ] {
+            assert!(w.receive(
+                p.live.unwrap(),
+                p.refreshes,
+                &json!({"state":state}).to_string()
+            ));
+            let hint = w.status[p.room].hint();
+            assert_eq!(hint.contains("尚未开播"), state == "waiting");
+            assert!(!hint.contains("正在获取"));
+            assert_eq!(outputs, w.outputs(1280., 800., 2., true));
+        }
+    }
+
     #[test]
     fn back_closes_overlays_and_fullscreen_without_dropping_playback() {
         let mut w = Wall::default();
