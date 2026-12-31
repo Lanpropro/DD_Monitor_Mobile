@@ -48,6 +48,7 @@ fn motion_enabled() -> bool {
     .unwrap_or(false)
 }
 
+mod chat_panel;
 mod design;
 mod follow_actions;
 mod follow_panel;
@@ -71,6 +72,9 @@ const PAGES: [(Page, &str, &str); 3] = [
 struct Viewer {
     wall: Wall,
     diagnostics: crate::diagnostics::Diagnostics,
+    chat: crate::chat::Chat,
+    chat_expiry: Option<Task<()>>,
+    chat_drag: Option<chat_panel::Drag>,
     touch_dot: Option<(f32, f32)>,
     touch_timer: Option<Task<()>>,
     follows: Following,
@@ -124,6 +128,8 @@ impl Viewer {
                         } else if id == 0 {
                             if let Some(report) = data.strip_prefix("diagnostics:") {
                                 view.diagnostics.update(report);
+                            } else if generation == chat_panel::INPUT {
+                                view.chat_input(&data);
                             } else if generation != 0 {
                                 view.follow_event(generation, &data, cx);
                                 if view.wall.overlay == Some(Overlay::Follow) {
@@ -149,6 +155,14 @@ impl Viewer {
                                 }
                             }
                             cx.notify();
+                        } else if let Some(event) = data.strip_prefix("chat:") {
+                            if view
+                                .chat
+                                .receive(&view.wall, id, generation, event, Instant::now())
+                            {
+                                view.expire_chat(cx);
+                                cx.notify();
+                            }
                         } else if view.wall.receive(id, generation, &data) {
                             if let Some(slot) = view.wall.room_slot(id) {
                                 if let Some(p) = view.wall.slots[slot] {
@@ -171,6 +185,9 @@ impl Viewer {
         let mut view = Self {
             last_output: String::new(),
             diagnostics: Default::default(),
+            chat: Self::load_chat(data_dir.as_deref()),
+            chat_expiry: None,
+            chat_drag: None,
             touch_dot: None,
             touch_timer: None,
             follows: Following::new(data_dir.as_deref()),
@@ -318,6 +335,13 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Chat(edit) = action {
+            self.edit_chat(edit, cx);
+            return;
+        }
+        if action == Action::Gesture(GestureAction::Comments) {
+            self.chat.tab = 0;
+        }
         if let Action::Diagnostic(control) = action {
             if let Some(command) = self.diagnostics.control(control) {
                 crate::video_bridge::command(command);
@@ -763,11 +787,7 @@ impl Viewer {
             .bottom(px(bottom))
             .child(self.gesture_guard(Action::Stay, cx))
             .child(button(
-                if p.paused && (p.live.is_none() || self.wall.status[p.room].state == "frame") {
-                    "play"
-                } else {
-                    "pause"
-                },
+                if p.paused { "play" } else { "pause" },
                 Action::Pause,
             ))
             .child(button(
@@ -852,7 +872,19 @@ impl Viewer {
                         .object_fit(ObjectFit::Cover),
                 );
             }
-            if p.comments {
+            if let Some(id) = p.live.filter(|_| p.comments && controls && !p.paused) {
+                tile = tile.child(
+                    label(format!("弹幕 · {}", self.chat.status(id)), 12., WHITE)
+                        .absolute()
+                        .right(px(14.))
+                        .bottom(px(if self.wall.fullscreen { 90. } else { 138. }))
+                        .rounded(px(6.))
+                        .bg(rgba(0x191d23b8))
+                        .px(px(8.))
+                        .h(px(24.)),
+                );
+            }
+            if p.comments && p.live.is_none() {
                 tile = tile.child(
                     div()
                         .absolute()
@@ -1243,7 +1275,16 @@ impl Viewer {
                         Action::Sound,
                     ),
                     ("混音".into(), Action::Audio(AudioAction::Open)),
-                    ("弹幕 · 演示".into(), Action::Comments),
+                    (
+                        if room.comments {
+                            "关闭弹幕"
+                        } else {
+                            "开启弹幕"
+                        }
+                        .into(),
+                        Action::Comments,
+                    ),
+                    ("弹幕设置".into(), Action::Gesture(GestureAction::Comments)),
                     ("全屏".into(), Action::Fullscreen),
                     ("移除".into(), Action::Remove),
                 ] {
@@ -1364,8 +1405,13 @@ impl Render for Viewer {
         self.follows
             .visited
             .retain(|id| self.wall.room_slot(*id).is_some());
-        let outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
-        let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"outputs":outputs}).to_string();
+        self.chat.prune(&self.wall);
+        let mut outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
+        for item in &mut outputs {
+            item["floating"] =
+                serde_json::json!(self.chat.target.is_some_and(|id| item["chatRoom"] == id));
+        }
+        let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"outputs":outputs,"chat":{"filter":self.chat.prefs.filter,"scroll":self.chat.prefs.scroll}}).to_string();
         if snapshot != self.last_output {
             if let Err(e) = crate::video_bridge::apply(&snapshot) {
                 log::error!("Video output: {e}");
@@ -1419,6 +1465,12 @@ impl Render for Viewer {
                 cx.listener(|view, _, _, cx| view.activate(Action::Stay, cx)),
             )
             .child(events)
+            .when_some(
+                self.chat
+                    .visible(&self.wall)
+                    .filter(|_| self.wall.overlay.is_none()),
+                |root, i| root.child(self.chat_window(i, w, h, cx)),
+            )
             .when(
                 self.diagnostics.active() && self.wall.page == Page::Wall,
                 |mut root| {

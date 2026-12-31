@@ -87,7 +87,13 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 
 断网时留在原格，联网后只恢复需要播放的会话。遇到异常，从「我的 → 设置 → 更新与诊断」开始采样。可在导航旁标记，再回设置停止并预览。参见[诊断字段与样本](../docs/testing/diagnostics.md)和[断网恢复实测](../docs/testing/performance.md)。
 
+## 弹幕
+
+轻触本路的「弹」，长按进入浮窗和过滤设置。滚动和浮窗可独立打开，见[弹幕交互和实测范围](../docs/features/danmaku.md)。连接状态不会改变播放器或声音。真实房间不显示示例消息。
+
 ## 工程边界
+
+- `BiliChat.java` 维护公开弹幕连接，`BiliPackets.java` 解包并提取文字事件，`RoomChat.java`、`ChatFilter.java` 和 `CommentLayer.java` 处理订阅、过滤和格内绘制。`chat.rs` 与 `viewer/chat_panel.rs` 管理浮窗、样式和交互。
 
 - `Reconnect.java` 限制重试，`Timeline.java` 白名单记录事件，`Diagnostics.java` 采样和预览，`diagnostics.rs` 控制临时覆盖，`LocalDocuments.java` 对接系统文件选择器。
 

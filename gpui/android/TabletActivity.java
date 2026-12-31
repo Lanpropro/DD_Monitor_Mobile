@@ -28,6 +28,7 @@ public final class TabletActivity extends NativeActivity {
     static { System.loadLibrary("ddmonitor_gpui"); }
     static final String TAG = "DDMVideo";
     final ExecutorService resolver = Executors.newFixedThreadPool(2);
+    final ExecutorService chatIo = Executors.newFixedThreadPool(2);
     private final HashMap<Long, VideoSession> sessions = new HashMap<>();
     private FrameLayout videos;
     final LocalDocuments documents = new LocalDocuments(this);
@@ -220,7 +221,7 @@ public final class TabletActivity extends NativeActivity {
                         sessions.put(id,session);
                         session.start(item.getLong("room"), item.getInt("qn"));
                     }
-                    session.update(item,active);
+                    session.update(item,request.getJSONObject("chat"),active);
                 }
                 for(VideoSession s: old.values()) {
                     sessions.remove(s.id);
@@ -266,6 +267,7 @@ public final class TabletActivity extends NativeActivity {
         abandon();
         if (catalog != null) catalog.close();
         resolver.shutdownNow();
+        chatIo.shutdownNow();
         if (videos != null) getWindowManager().removeViewImmediate(videos);
         super.onDestroy();
     }

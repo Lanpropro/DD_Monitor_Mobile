@@ -38,6 +38,8 @@ final class VideoSession implements Player.Listener {
     private final FrameLayout parent;
     private final FrameLayout clip;
     private final TextureView texture;
+    private final RoomChat chat;
+    private boolean renderedVideo;
     private final StereoChannel channel = new StereoChannel();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long started = SystemClock.elapsedRealtime();
@@ -69,6 +71,7 @@ final class VideoSession implements Player.Listener {
         texture = new TextureView(activity);
         clip.addView(texture,1,1);
         parent.addView(clip,1,1);
+        chat = new RoomChat(activity,clip,id,generation);
         measure(CREATE,generation);
     }
 
@@ -127,6 +130,8 @@ final class VideoSession implements Player.Listener {
         source = null;
         cdn = 0;
         int token = ++request;
+        renderedVideo = false;
+        syncChat();
         requestedAt = SystemClock.elapsedRealtime();
         lookupMs = 0;
         this.room = room;
@@ -182,6 +187,7 @@ final class VideoSession implements Player.Listener {
     }
 
     void networkChanged(boolean available) {
+        syncChat();
         if (!available) {
             if (reconnect.pending()) emit("offline");
         } else if (reconnect.restored(SystemClock.elapsedRealtime())) {
@@ -247,7 +253,7 @@ final class VideoSession implements Player.Listener {
         activity.syncSound();
     }
 
-    void update(JSONObject item, boolean foreground) throws Exception {
+    void update(JSONObject item, JSONObject chatOptions, boolean foreground) throws Exception {
         int next = item.getInt("slot");
         if (next != slot || width != item.getInt("w") || height != item.getInt("h")) {
             slot = next;
@@ -284,6 +290,7 @@ final class VideoSession implements Player.Listener {
             waitingForStill = false;
         }
         if (active && width > 0 && restoreStillWhenVisible) restoreStill();
+        chat.update(item,chatOptions);
         if (!wantsAudio()) allowSound(false);
         foreground(foreground);
     }
@@ -321,6 +328,7 @@ final class VideoSession implements Player.Listener {
         clip.setAlpha(1);
         clip.setLayoutParams(bounds);
         texture.setLayoutParams(new FrameLayout.LayoutParams(w,h,Gravity.CENTER));
+        chat.fit(width,height,w,h);
         trace("rect="+x+","+y+","+width+","+height+" image="+w+"x"+h);
     }
 
@@ -356,9 +364,15 @@ final class VideoSession implements Player.Listener {
         }
     }
 
+    private void syncChat() {
+        if (!closed) chat.sync(active && !paused && !pagePause && width>0 && height>0 && renderedVideo,
+            activity.connected());
+    }
+
     void foreground(boolean value) {
         boolean resumed = !active && value;
         active = value;
+        syncChat();
         if (!active) main.removeCallbacks(checkRoom);
         if (resumed && waiting) checkRoom.run();
         if (!active || !paused) waitingForStill = false;
@@ -386,6 +400,8 @@ final class VideoSession implements Player.Listener {
         waitingForStill = false;
         trace("surface="+texture.isAvailable()+" view="+texture.getWidth()+"x"+texture.getHeight()
             +" player="+System.identityHashCode(player));
+        renderedVideo = true;
+        syncChat();
         emit("frame");
     }
     @Override public void onIsPlayingChanged(boolean playing) {
@@ -398,6 +414,8 @@ final class VideoSession implements Player.Listener {
         if (state==Player.STATE_BUFFERING && !closed) measure(BUFFERING,++buffered);
         if (state==Player.STATE_ENDED && !closed) {
             recovery.cancel();
+            renderedVideo = false;
+            syncChat();
             // Only an authoritative offline response may display the waiting state.
             source = null;
             cdn = 0;
@@ -426,6 +444,8 @@ final class VideoSession implements Player.Listener {
 
     @Override public void onPlayerError(PlaybackException error) {
         if (closed || source == null) return;
+        renderedVideo = false;
+        syncChat();
         measure(PLAYER_ERROR,error.errorCode);
         trace("media error="+error.getErrorCodeName());
         main.removeCallbacks(recoverLive);
@@ -452,6 +472,7 @@ final class VideoSession implements Player.Listener {
 
     void release() {
         closed = true;
+        chat.release();
         recovery.cancel();
         if (lookup != null) lookup.cancel(true);
         main.removeCallbacksAndMessages(null);

@@ -284,7 +284,8 @@ impl Viewer {
                         .child(note("自动旋转时暂存放不下的房间，超时关闭。手动缩小布局需要确认。锁定比例后仍可长按画面换位。"));
                 }
                 Some(4) => {
-                    body=body.child(row("混音面板","音量、静音与声道",Action::Audio(AudioAction::Open)))
+                    body=body.child(row("弹幕样式和过滤","滚动、浮窗与过滤",Action::Gesture(GestureAction::Comments)))
+                        .child(row("混音面板","音量、静音与声道",Action::Audio(AudioAction::Open)))
                         .child(switch("独占声音",self.wall.audio.exclusive,Action::Audio(AudioAction::Exclusive)))
                         .child(switch("声音跟随画面",self.wall.audio.follow,Action::Audio(AudioAction::Follow)))
                         .child(switch("全部静音",self.wall.audio.silent,Action::Audio(AudioAction::Silence)))

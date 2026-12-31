@@ -94,10 +94,11 @@ impl Wall {
                 let r = if self.fullscreen { cells(0)[0] } else { rect };
                 let track = self.audio.tracks[i];
                 Some(json!({
-                    "id":id, "room":id, "slot":i+1, "generation":p.refreshes, "qn":p.quality,
+                    "id":id, "room":id, "slot":i+1, "chatRoom":crate::placement::canonical(id), "comments":p.comments, "generation":p.refreshes, "qn":p.quality,
                     "paused":p.paused, "pagePause":away && self.audio.page == PageMode::Pause,
                     "audioOnly":away && self.audio.page == PageMode::AudioOnly,
                     "audible":self.audible(i), "volume":track.volume, "channel":track.channel,
+                    "chatInset":if p.comments && self.selected==Some(i) && visible {px(52.+self.tile_top_inset(r.y==0.,visible))}else{0},
                     "zoom":self.video_zoom(*p),
                     "x":px(r.x*w+3.), "y":px(r.y*height+3.),
                     "w":if show {px(r.w*w-6.)} else {0}, "h":if show {px(r.h*height-6.)} else {0},
@@ -111,6 +112,24 @@ impl Wall {
 mod tests {
     use super::*;
     use crate::model::Action::*;
+    #[test]
+    fn chat_follows_room_across_slots_without_starting_a_new_player() {
+        let mut w = Wall::default();
+        w.act(Trial(3));
+        w.act(Comments);
+        let before = w.outputs(1280., 800., 2., true);
+        assert_eq!(before[0]["chatRoom"], 545068);
+        assert_eq!(before[0]["comments"], true);
+        assert_eq!(before[1]["comments"], false);
+        assert_eq!(before[0]["chatInset"], 104);
+        w.swap(0, 1);
+        let after = w.outputs(1280., 800., 2., false);
+        assert_eq!(after[0]["chatRoom"], 21144080);
+        assert_eq!(after[1]["generation"], before[0]["generation"]);
+        assert_eq!(after[1]["comments"], true);
+        assert_eq!(after[1]["chatInset"], 0);
+    }
+
     #[test]
     fn only_confirmed_end_displays_waiting() {
         let mut w = Wall::default();

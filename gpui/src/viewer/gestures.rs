@@ -200,6 +200,7 @@ impl Viewer {
     }
 
     pub(super) fn cancel_gesture(&mut self) {
+        self.cancel_chat_drag();
         self.gesture.pending = None;
         if let Some(Press {
             target: Target::Slot(i),
@@ -367,6 +368,10 @@ impl Viewer {
     fn finger(&mut self, e: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (w, h) = size(window);
         let (x, y) = xy(e.position);
+        if self.chat_finger([w, h], [x, y], e.phase, cx) {
+            window.prevent_default();
+            return;
+        }
         if e.phase == TouchPhase::Started {
             if self.diagnostics.touch
                 && self.wall.page == Page::Wall
@@ -609,7 +614,7 @@ impl Viewer {
         let theme = Theme::new(self.wall.profile.prefs.light);
         let bindings = &self.wall.bindings;
         let state = &bindings.picker;
-        let w = (width - 40.).min(if state.comments { 400. } else { 560. });
+        let w = (width - 40.).min(560.);
         let button = |name: &str, selected: bool, a: Action| {
             tap(
                 div()
@@ -647,7 +652,7 @@ impl Viewer {
             .items_center()
             .justify_between()
             .child(theme.heading(if state.comments {
-                "本路弹幕 · 演示"
+                "弹幕设置"
             } else {
                 "手势设置"
             }))
@@ -670,21 +675,7 @@ impl Viewer {
             .gap(px(12.))
             .child(head);
         if state.comments {
-            let on = self
-                .wall
-                .selected
-                .and_then(|i| self.wall.slots[i])
-                .is_some_and(|p| p.comments);
-            panel = panel.child(tap(
-                theme
-                    .row()
-                    .rounded(px(8.))
-                    .child(label("显示演示弹幕", 15., theme.text))
-                    .child(div().flex_1())
-                    .child(toggle(on, false, theme)),
-                Action::Comments,
-                cx,
-            ));
+            panel = panel.child(self.chat_settings(height, theme, cx));
         } else {
             let g = Action::Gesture;
             let tabs = div()
