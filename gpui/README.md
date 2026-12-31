@@ -2,6 +2,12 @@
 
 从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。初次启动默认空白四分墙，之后恢复上次保存的房间和声音，并自动尝试播放。
 
+## 直接打开平板预览
+
+已有 x86_64 APK 时，在配置好 Android SDK 和 AVD 目录的环境中运行 `run.cmd --gpui-tablet "<APK 路径>"`。这个入口复用或启动 `DDMonitor_Tablet_API36`，按实际时间等待系统就绪，最长 180 秒。包文件相同则保留现有安装，文件不同时覆盖安装并保留数据。启动后会检查 Android 的焦点窗口。只有看到 `Foreground:` 才表示已进入应用。
+
+回归时使用关机的独立 x86_64 测试平板，以免影响正常使用中的设备。将 `ANDROID_AVD_HOME` 指向测试目录，执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File gpui/tests/launch-tablet.ps1 -Apk "<APK 路径>" -AvdName DDMonitor_LaunchTest_API36`。脚本通过无交互输入的根入口启动，在系统报告应用恢复后按 Home，再次启动并核对设备和前台。完成后关闭该测试平板。
+
 ## 0.4 平板验收
 
 1. **W01**　从「我的 → 功能中心」选择双路试播，改为四分，长按第二路移至右下格。调整混音并冷启动。等待格、播放格、空位和音量应按原位置恢复。手动暂停只在当前会话保留，冷启动按产品约定自动播放。离开试播前可切回本地演示，避免下次启动联网。
