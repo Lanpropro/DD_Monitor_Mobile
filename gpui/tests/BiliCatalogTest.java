@@ -35,6 +35,10 @@ public final class BiliCatalogTest {
         JSONObject hls = stream(true,"https://a.example.test","avc",250);
         JSONObject flv = stream(false,"https://b.example.test","avc",150);
         JSONObject both = new JSONObject().put("stream",new JSONArray().put(flv).put(hls));
+        for (int count : new int[]{1,2,3,4,9,16}) {
+            boolean prefer = BiliSource.preferProgressive(count);
+            check(BiliSource.select(both,prefer).hls == (count < 4), "initial transport for "+count);
+        }
         check(BiliSource.select(both,false).hls, "default HLS unchanged");
         BiliSource other = BiliSource.select(both,true);
         check(!other.hls && other.current == 150 && other.qualities.has("150") && !other.qualities.has("250"),

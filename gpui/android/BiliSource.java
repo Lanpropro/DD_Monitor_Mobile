@@ -63,6 +63,11 @@ final class BiliSource {
 
     static final class NoSource extends IOException {}
 
+    // Concurrent HLS starts can exhaust the live window before all four decoders render.
+    static boolean preferProgressive(int outputs) {
+        return outputs >= 4;
+    }
+
     static BiliSource resolve(long room, int qn, boolean preferProgressive) throws Exception {
         JSONObject info = request("/room/v1/Room/room_init?id=" + room);
         if (!live(info.getInt("live_status"))) return null;

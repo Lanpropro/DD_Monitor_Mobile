@@ -246,7 +246,7 @@ public final class TabletActivity extends NativeActivity {
                     VideoSession session = old.remove(id);
                     if (session == null || session.generation != generation) {
                         if (session != null) session.release();
-                        session = new VideoSession(this, videos, id, generation, ++nextSession, item.getInt("slot"));
+                        session = new VideoSession(this, videos, id, generation, ++nextSession, item.getInt("slot"), items.length());
                         sessions.put(id,session);
                         session.start(item.getLong("room"), item.getInt("qn"));
                     }

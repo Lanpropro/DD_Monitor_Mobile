@@ -62,7 +62,8 @@ final class VideoSession implements Player.Listener {
     private final Runnable recoverLive = this::recoverLiveWindow;
     private float aspect = 16f / 9f;
 
-    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation, int session, int slot) {
+    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation, int session, int slot, int outputs) {
+        preferProgressive = BiliSource.preferProgressive(outputs);
         this.session = session;
         this.slot = slot;
         this.id = id;
@@ -144,7 +145,7 @@ final class VideoSession implements Player.Listener {
             return;
         }
         emit("checking");
-        trace("request="+token);
+        trace("request="+token+" qn="+qn+" preferFlv="+preferProgressive);
         boolean useProgressive = preferProgressive;
         lookup = activity.resolver.submit(() -> {
             try {

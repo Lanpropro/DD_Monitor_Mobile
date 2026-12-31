@@ -112,7 +112,7 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 - GPUI 0.3.0 和固定版本的 [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile/tree/311927178ddaf611a997b2f0db39483d9f093350)。`viewer/design.rs` 和 `viewer/mine.rs` 分别负责共用控件及个人中心，`profile.rs` 与 `preference.rs` 维护页面状态与本机显示偏好。
 - `catalog.rs` 校验并保存名册，`following.rs` 管理请求代次、筛选和多选，`placement.rs` 生成并复核放置计划。`viewer/follows.rs`、`viewer/follow_panel.rs` 与 `viewer/follow_actions.rs` 分别处理列表、面板和操作。`android/BiliCatalog.java` 按需读取匿名资料和图片，`TabletControls.java` 承接原生输入。
 - `model.rs` 保留墙的操作意图，`playback.rs` 按逻辑坐标输出每路物理矩形并丢弃过期事件，`video_bridge.rs` 通过 JNI 传递变更。重绘本身不启动取流。当前试播中每个房间只开一路，代次区分重建。
-- `android/BiliSource.java` 在工作线程匿名解析 H.264，优先 HTTPS HLS，备选 FLV。`TabletActivity.java` 管理生命周期与下层媒体窗口。`VideoSession.java` 在主线程操作独立 Media3 播放器及等比 TextureView，GPUI 绘制上方控件。未做视频帧 CPU 读回。
+- `android/BiliSource.java` 在工作线程匿名解析 H.264。墙上同时请求四路或更多输出时，新建会话首选 HTTPS FLV，其余情况首选 HTTPS HLS。只选有可用地址的线路，已有会话不随路数重建。`TabletActivity.java` 管理生命周期与下层媒体窗口。`VideoSession.java` 在主线程操作独立 Media3 播放器及等比 TextureView，GPUI 绘制上方控件。未做视频帧 CPU 读回。
 
 - `grid.rs` 与 `layout.rs` 处理编辑草稿、网格和共享边，`rotation.rs` 管理方向记忆、原格及单调计时。可见容量以外的格不再输出给 Android。回墙创建新代次，拒绝旧事件。
 - `audio.rs` 与 `gestures.rs` 存储混音和手势映射。对应面板与触摸识别位于 `viewer/`。Android 使用同一份音频焦点，`StereoChannel.java` 对 16 位 PCM 立体声作声道选择，其他输入直通。
