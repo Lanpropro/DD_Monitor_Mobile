@@ -3,6 +3,7 @@ use crate::{
     gestures::{Command, Trigger},
     layout::cells,
     model::{Page, Wall},
+    policy::Secondary,
 };
 use serde_json::{json, Value};
 
@@ -13,6 +14,9 @@ pub struct Status {
     pub choices: Vec<(usize, String)>,
 }
 impl Status {
+    pub fn can_lower(&self) -> bool {
+        self.state == "frame" && self.current > 150 && self.choices.iter().any(|(id, _)| *id == 150)
+    }
     pub fn label(&self) -> &str {
         self.choices
             .iter()
@@ -53,13 +57,9 @@ impl Wall {
     }
 
     pub fn receive(&mut self, id: usize, generation: usize, data: &str) -> bool {
-        let Some(p) = self
-            .slots
-            .iter()
-            .take(self.capacity())
-            .flatten()
-            .find(|p| p.live == Some(id) && p.refreshes == generation)
-        else {
+        let Some(p) = self.slots.iter().take(self.capacity()).flatten().find(|p| {
+            p.live == Some(id) && p.refreshes == generation && p.temporary != Secondary::Stop
+        }) else {
             return false;
         };
         let Ok(event) = serde_json::from_str::<Value>(data) else {
@@ -110,12 +110,19 @@ impl Wall {
             .filter_map(|(i, (p, rect))| {
                 let p = p.as_ref()?;
                 let id = p.live?;
-                let show = !away && (!self.fullscreen || self.selected == Some(i));
+                if p.temporary == Secondary::Stop {
+                    return None;
+                }
+                let hidden = self.fullscreen && self.selected != Some(i);
+                let show = !away && !hidden;
+                let pause = (away && self.audio.page == PageMode::Pause)
+                    || (hidden && self.policy.secondary == Secondary::Pause);
+                let request = if p.temporary == Secondary::Lower { 150 } else { p.quality };
                 let r = if self.fullscreen { cells(0)[0] } else { rect };
                 let track = self.audio.tracks[i];
                 Some(json!({
-                    "id":id, "room":id, "slot":i+1, "chatRoom":crate::placement::canonical(id), "comments":p.comments, "generation":p.refreshes, "qn":p.quality,
-                    "paused":p.paused, "pagePause":away && self.audio.page == PageMode::Pause,
+                    "id":id, "room":id, "slot":i+1, "chatRoom":crate::placement::canonical(id), "comments":p.comments, "generation":p.refreshes, "qn":request,
+                    "paused":p.paused, "pagePause":pause,
                     "audioOnly":away && self.audio.page == PageMode::AudioOnly,
                     "audible":self.audible(i), "volume":track.volume, "channel":track.channel,
                     "chatInset":if p.comments && self.selected==Some(i) && visible {px(52.+self.tile_top_inset(r.y==0.,visible))}else{0},

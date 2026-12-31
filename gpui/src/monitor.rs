@@ -190,7 +190,8 @@ impl Play {
     }
     pub fn assign(self, p: &mut Preview, track: &mut Track) {
         if let Some(v) = self.quality {
-            p.quality = v
+            p.quality = v;
+            p.automatic = false;
         }
         if let Some(v) = self.volume {
             track.volume = v
@@ -219,12 +220,21 @@ impl Catalog {
     }
     pub fn apply_defaults(&self, wall: &mut Wall, since: usize) {
         let mut audible = None;
+        let rects = wall.rectangles(wall.preset);
+        let count = wall.slots[..rects.len()]
+            .iter()
+            .flatten()
+            .filter(|p| p.live.is_some())
+            .count();
         for (i, slot) in wall.slots.iter_mut().enumerate() {
             let Some(p) = slot.as_mut().filter(|p| p.refreshes > since) else {
                 continue;
             };
             let Some(id) = p.live else { continue };
             let play = self.defaults(id);
+            if let Some(r) = rects.get(i) {
+                p.quality = wall.policy.quality(count, r.w * r.h);
+            }
             play.assign(p, &mut wall.audio.tracks[i]);
             if play.muted == Some(false) {
                 audible.get_or_insert(i);
@@ -417,6 +427,28 @@ mod tests {
         m.record(e, c.settings, true);
         assert!(m.notices.is_empty());
     }
+    #[test]
+    fn count_applies_to_the_final_batch_and_explicit_rules_win() {
+        let mut c = catalogue();
+        c.entries[0].rule.play.quality = Some(400);
+        let mut w = Wall::default();
+        w.commit_plan(&w.plan(&[1001, 1002, 1003, 1004])).unwrap();
+        c.apply_defaults(&mut w, 0);
+        assert_eq!(w.slots[0].unwrap().quality, 400);
+        assert!(!w.slots[0].unwrap().automatic);
+        for p in w.slots[1..4].iter().flatten() {
+            assert!(p.automatic);
+            assert_eq!(p.quality, 150);
+        }
+        let mut single = Wall::default();
+        single.policy.mode = crate::policy::Mode::Data;
+        c.settings.play.quality = Some(250);
+        single.place_live(single.target(0).unwrap(), 1002).unwrap();
+        c.apply_defaults(&mut single, 0);
+        assert_eq!(single.slots[0].unwrap().quality, 250);
+        assert!(!single.slots[0].unwrap().automatic);
+    }
+
     #[test]
     fn defaults_and_explicit_zero_apply_only_to_new_sessions() {
         let mut c = catalogue();

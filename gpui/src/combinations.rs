@@ -195,6 +195,13 @@ impl Combination {
         next.audio.tracks = [Track::default(); 16];
         let mut first = true;
         let mut preferred = None;
+        let count = self
+            .slots
+            .iter()
+            .flatten()
+            .filter(|s| s.platform == BILI)
+            .count();
+        let rects = next.rectangles(preset);
         for (i, source) in self.slots.iter().enumerate() {
             let Some(s) = source else { continue };
             if s.platform != BILI {
@@ -207,7 +214,7 @@ impl Combination {
             let play = c.defaults(s.id).overlay(s.play);
             let mut p = Preview {
                 live: Some(s.id),
-                quality: 250,
+                quality: w.policy.quality(count, rects[i].w * rects[i].h),
                 zoom: s.scale.unwrap_or(1.),
                 ..Preview::new(i)
             };
@@ -294,6 +301,23 @@ mod tests {
         w.status[0].state = "frame".into();
         w
     }
+    #[test]
+    fn combination_quality_is_explicit_only_when_saved() {
+        let mut w = wall();
+        let c = Catalog::default();
+        w.policy.mode = crate::policy::Mode::Data;
+        let mut fields = [false; 8];
+        for saved in [false, true] {
+            fields[3] = saved;
+            let set = Combination::capture(&w, 0, "双路".into(), fields).unwrap();
+            let after = set.prepare(&w, &c).unwrap();
+            let room = after.slots[0].unwrap();
+            assert_eq!(room.quality, if saved { 250 } else { 150 });
+            assert_eq!(room.automatic, !saved);
+            assert_eq!(room.refreshes == w.slots[0].unwrap().refreshes, saved);
+        }
+    }
+
     #[test]
     fn cyclic_rebind_preserves_generations_and_non_selected_fields_inherit() {
         let mut w = wall();

@@ -428,7 +428,33 @@ impl Viewer {
                 }
                 Some(1) => body = body.child(self.transfer_panel(t, cx)),
                 Some(2) => {
-                    body=body.child(self.play_rules(None,t,cx)).child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
+                    use crate::policy::{Edit as Device, Mode};
+                    let policy = self.wall.policy;
+                    body = body.child(row(
+                        "设备策略",
+                        policy.mode_label(),
+                        Action::Policy(Device::Mode),
+                    ));
+                    if policy.mode == Mode::Custom {
+                        body = body.child(row(
+                            "小画面降档起点",
+                            &format!("{} 路", policy.limit),
+                            Action::Policy(Device::Limit),
+                        ));
+                    }
+                    let quality = if self.follows.data.settings.play.quality.is_none() {
+                        format!(
+                            "{}。只影响新上墙的自动画质，主播和组合指定的档位优先。",
+                            policy.summary()
+                        )
+                    } else {
+                        "已指定首选画质。将下方「首选画质」切回自动即可按设备策略选档。".into()
+                    };
+                    body = body.child(note(&quality))
+                        .child(self.play_rules(None,t,cx))
+                        .child(row("全屏时其他画面",policy.secondary_label(),Action::Policy(Device::Secondary)))
+                        .child(note("仅对提供高清档的自动画质房间临时降档，进出全屏时会重连。释放后重连可腾出播放器，返回直播墙时需重新加载。"))
+                        .child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
                         .child(switch("最小化时自动画中画",p.prefs.auto_picture,Action::Profile(AutoPicture)))
                         .child(note("切页策略只在应用内生效。退到后台默认暂停。开启画中画后，在直播墙选中播放中的画面并回到系统桌面，仅保留这一路。锁屏或系统不允许时暂停。"));
                 }

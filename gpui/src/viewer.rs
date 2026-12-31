@@ -531,7 +531,7 @@ impl Viewer {
             Action::Pause => "Pause",
             Action::Sound => "Sound",
             Action::Refresh => "Refresh",
-            Action::Quality(_) => "Quality",
+            Action::Quality(_) | Action::AutoQuality => "Quality",
             Action::Remove => "Remove",
             Action::Fullscreen => "Fullscreen",
             Action::Follow(_) => "Follow",
@@ -854,7 +854,12 @@ impl Viewer {
                 (width - if width >= 406. { 276. } else { 210. }).max(70.)
             ))
             .overflow_hidden()
-            .child(label(self.room_name(&p), 14., WHITE).font_weight(FontWeight::SEMIBOLD));
+            .justify_start()
+            .child(
+                follows::clipped(self.room_name(&p), 14., WHITE)
+                    .min_w_0()
+                    .font_weight(FontWeight::SEMIBOLD),
+            );
         let quality = surface().w(px(66.)).h(px(34.)).child(
             label(
                 if p.live.is_some() {
@@ -1494,6 +1499,30 @@ impl Viewer {
                     )
                 };
                 let mut body = div().flex().flex_col().gap(px(6.));
+                if p.live.is_some() {
+                    body = body.child(tap(
+                        surface()
+                            .rounded(px(8.))
+                            .w(px(256.))
+                            .h(px(48.))
+                            .bg(rgb(PANEL))
+                            .child(label(
+                                format!(
+                                    "{} · {}",
+                                    if p.automatic {
+                                        "自动"
+                                    } else {
+                                        "恢复自动"
+                                    },
+                                    self.wall.policy.mode_label()
+                                ),
+                                15.,
+                                if p.automatic { BLUE } else { WHITE },
+                            )),
+                        Action::AutoQuality,
+                        cx,
+                    ));
+                }
                 if choices.is_empty() {
                     body = body.child(label("暂无可选档位", 15., MUTED));
                 }
@@ -1600,6 +1629,7 @@ impl Render for Viewer {
         self.follows
             .visited
             .retain(|id| self.wall.room_slot(*id).is_some());
+        self.wall.sync_secondary();
         self.chat.prune(&self.wall);
         let mut outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
         for item in &mut outputs {

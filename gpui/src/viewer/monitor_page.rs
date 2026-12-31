@@ -227,13 +227,15 @@ impl Viewer {
                 .child("轻触轮换，下次上墙生效。独占开启时只保留一路声音，实际画质由直播源决定。"),
         );
         for (field, name) in FIELDS {
-            list = list.child(self.mon_row(
-                name,
-                &play.value(field, index.is_none()),
-                M::Set(index, field),
-                t,
-                cx,
-            ));
+            let value = if index.is_none()
+                && field == crate::monitor::Field::Quality
+                && play.quality.is_none()
+            {
+                format!("自动 · {}", self.wall.policy.mode_label())
+            } else {
+                play.value(field, index.is_none())
+            };
+            list = list.child(self.mon_row(name, &value, M::Set(index, field), t, cx));
         }
         if let Some(i) = index {
             list = list.child(self.mon_row(

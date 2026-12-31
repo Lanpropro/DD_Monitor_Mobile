@@ -91,6 +91,7 @@ pub enum Action {
     Page(Page),
     Style(Dock),
     Profile(Edit),
+    Policy(crate::policy::Edit),
     Back,
     AllFollows,
     Trial(usize),
@@ -103,6 +104,7 @@ pub enum Action {
     Replace,
     Select(usize),
     QualityMenu,
+    AutoQuality,
     Quality(usize),
     Refresh,
     Pause,
@@ -126,6 +128,8 @@ pub struct Preview {
     pub fit: crate::monitor::Fit,
     pub comments: bool,
     pub quality: usize,
+    pub automatic: bool,
+    pub temporary: crate::policy::Secondary,
     pub refreshes: usize,
 }
 
@@ -140,6 +144,8 @@ impl Preview {
             fit: Default::default(),
             comments: false,
             quality: 1,
+            automatic: true,
+            temporary: Default::default(),
             refreshes: 0,
         }
     }
@@ -170,6 +176,7 @@ pub struct Wall {
     pub layouts: Layouts,
     pub rotation: Rotation,
     pub audio: Audio,
+    pub policy: crate::policy::Policy,
     pub bindings: Bindings,
     pub slots: [Option<Preview>; 16],
     pub selected: Option<usize>,
@@ -191,6 +198,7 @@ impl Default for Wall {
             layouts: Default::default(),
             rotation: Default::default(),
             audio: Default::default(),
+            policy: Default::default(),
             bindings: Default::default(),
             slots: [None; 16],
             selected: None,
@@ -369,6 +377,8 @@ impl Wall {
                 self.overlay = None;
             }
             Action::Profile(edit) => self.profile.edit(edit),
+            Action::Policy(edit) => self.policy.change(edit),
+            Action::AutoQuality => self.use_device_quality(),
             Action::AllFollows => self.all_follows = true,
             Action::Back => {
                 if self.overlay.take().is_some() {
@@ -463,6 +473,7 @@ impl Wall {
                     Action::QualityMenu => self.overlay = Some(Overlay::Quality),
                     Action::Quality(q) => {
                         p.quality = q;
+                        p.automatic = false;
                         self.overlay = None;
                     }
                     Action::Refresh => {

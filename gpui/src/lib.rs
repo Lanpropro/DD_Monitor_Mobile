@@ -31,6 +31,8 @@ mod placement;
 #[cfg(any(test, target_os = "android"))]
 mod playback;
 #[cfg(any(test, target_os = "android"))]
+mod policy;
+#[cfg(any(test, target_os = "android"))]
 mod preference;
 #[cfg(any(test, target_os = "android"))]
 mod profile;

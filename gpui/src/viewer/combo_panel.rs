@@ -383,31 +383,20 @@ impl Viewer {
                     } else {
                         format!("应用后第 {} 格启用声音", audible.join("、"))
                     }));
-                }
-                let reconnect = set
-                    .slots
-                    .iter()
-                    .flatten()
-                    .filter(|s| {
-                        s.platform == BILI
-                            && self
-                                .wall
-                                .room_slot(s.id)
+                    let reconnect = next
+                        .slots
+                        .iter()
+                        .flatten()
+                        .filter(|p| {
+                            p.live
+                                .and_then(|id| self.wall.room_slot(id))
                                 .and_then(|i| self.wall.slots[i])
-                                .is_some_and(|p| {
-                                    p.quality
-                                        != self
-                                            .follows
-                                            .data
-                                            .defaults(s.id)
-                                            .overlay(s.play)
-                                            .quality
-                                            .unwrap_or(250)
-                                })
-                    })
-                    .count();
-                if reconnect > 0 {
-                    body = body.child(note(format!("画质偏好改变，需重连 {reconnect} 路")))
+                                .is_some_and(|old| p.quality != old.quality)
+                        })
+                        .count();
+                    if reconnect > 0 {
+                        body = body.child(note(format!("画质偏好改变，需重连 {reconnect} 路")))
+                    }
                 }
                 body = body.child(note(
                     "未选参数继承主播和全局设置。未开播的房间会等待，已暂停的原房间保持暂停。"

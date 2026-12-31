@@ -20,6 +20,8 @@ enum Room {
 struct Entry {
     room: Room,
     quality: usize,
+    #[serde(default)]
+    automatic: bool,
     comments: bool,
     #[serde(default)]
     fit: crate::monitor::Fit,
@@ -34,6 +36,8 @@ struct Snapshot {
     rotation: Rotation,
     audio: Audio,
     bindings: Bindings,
+    #[serde(default)]
+    policy: crate::policy::Policy,
 }
 
 fn invalid() -> io::Error {
@@ -50,6 +54,7 @@ impl Wall {
                     Some(id) => Room::Bilibili(canonical(id)),
                 },
                 quality: p.quality,
+                automatic: p.automatic,
                 comments: p.comments,
                 fit: p.fit,
             })
@@ -63,6 +68,7 @@ impl Wall {
             rotation: self.rotation.clone(),
             audio: self.audio.clone(),
             bindings: self.bindings.clone(),
+            policy: self.policy,
         };
         Ok(serde_json::to_vec(&data)?)
     }
@@ -74,6 +80,7 @@ impl Wall {
             || data.preset >= data.layouts.len()
             || !data.audio.valid()
             || !data.bindings.valid()
+            || !data.policy.valid()
         {
             return Err(invalid());
         }
@@ -92,6 +99,7 @@ impl Wall {
             rotation: data.rotation,
             audio: data.audio,
             bindings: data.bindings,
+            policy: data.policy,
             ..Default::default()
         };
         for (i, entry) in data.slots.into_iter().enumerate() {
@@ -120,6 +128,7 @@ impl Wall {
             p.comments = e.comments;
             p.fit = e.fit;
             p.quality = e.quality;
+            p.automatic = e.automatic;
             wall.slots[i] = Some(p);
         }
         wall.resume_pending(Instant::now());
@@ -224,12 +233,37 @@ mod tests {
         assert!(restored.status.iter().all(|s| s.state == "frame"));
     }
     #[test]
+    fn old_walls_preserve_the_requested_quality_as_an_explicit_value() {
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        w.policy.mode = crate::policy::Mode::Data;
+        let mut old: serde_json::Value = serde_json::from_slice(&w.encode().unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("policy");
+        for p in old["slots"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            p.remove("automatic");
+        }
+        let migrated = Wall::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(migrated.policy, Default::default());
+        assert!(!migrated.slots[0].unwrap().automatic);
+        assert_eq!(migrated.slots[0].unwrap().quality, 250);
+        let restored = Wall::decode(&w.encode().unwrap()).unwrap();
+        assert_eq!(restored.policy.mode, crate::policy::Mode::Data);
+        assert!(restored.slots[0].unwrap().automatic);
+    }
+
+    #[test]
     fn invalid_snapshot_never_installs_partial_state() {
         let mut w = Wall::default();
         w.act(Trial(3));
         let baseline: serde_json::Value = serde_json::from_slice(&w.encode().unwrap()).unwrap();
         for pointer in [
             "/version",
+            "/policy/limit",
             "/preset",
             "/selected",
             "/slots/0/room/Bilibili",
