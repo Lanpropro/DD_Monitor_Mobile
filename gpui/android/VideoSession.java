@@ -52,7 +52,7 @@ final class VideoSession implements Player.Listener {
     private long room;
     long chatRoom;
     private int quality;
-    private boolean waiting;
+    private boolean waiting, preferProgressive;
     private final Runnable checkRoom = () -> {
         if (!closed && active && waiting && !paused && !pagePause) start(room,quality);
     };
@@ -145,9 +145,10 @@ final class VideoSession implements Player.Listener {
         }
         emit("checking");
         trace("request="+token);
+        boolean useProgressive = preferProgressive;
         lookup = activity.resolver.submit(() -> {
             try {
-                BiliSource result = BiliSource.resolve(room,qn);
+                BiliSource result = BiliSource.resolve(room,qn,useProgressive);
                 main.post(() -> {
                     if (closed || token != request) return;
                     trace("lookupMs="+(SystemClock.elapsedRealtime()-requestedAt));
@@ -285,9 +286,7 @@ final class VideoSession implements Player.Listener {
         }
         boolean resumed = (wasPagePaused || wasPaused) && !pagePause && !paused;
         if (resumed && waiting) checkRoom.run();
-        if (resumed && !reconnect.pending() && player != null && player.isCurrentMediaItemLive()) {
-            player.seekToDefaultPosition();
-        }
+        if (resumed && active && !waiting) resumeLive();
         if (!paused) restoreStillWhenVisible = false;
         if (paused && audioOnly) {
             restoreStillWhenVisible = true;
@@ -376,6 +375,19 @@ final class VideoSession implements Player.Listener {
             activity.connected());
     }
 
+    private void resumeLive() {
+        if (player == null || source == null || reconnect.pending() || player.getPlayerError() != null) return;
+        if (source.hls) {
+            if (player.isCurrentMediaItemLive()) player.seekToDefaultPosition();
+        } else {
+            // A progressive FLV stream has no seekable live edge. Do not play old audio
+            // when returning after a manual pause, a paused page or backgrounding.
+            player.stop();
+            player.clearMediaItems();
+            start(room,quality);
+        }
+    }
+
     void foreground(boolean value) {
         boolean resumed = !active && value;
         active = value;
@@ -385,7 +397,7 @@ final class VideoSession implements Player.Listener {
         if (!active || !paused) waitingForStill = false;
         scheduleRetry();
         if (player == null) return;
-        if (resumed && source != null && !paused && !pagePause && player.isCurrentMediaItemLive()) player.seekToDefaultPosition();
+        if (resumed && !paused && !pagePause && !waiting) resumeLive();
         player.setPlayWhenReady(active && !paused && !pagePause);
         recoverLiveWindow();
         trace("foreground="+active+" paused="+paused+" pagePause="+pagePause+" audioOnly="+audioOnly);
@@ -469,8 +481,13 @@ final class VideoSession implements Player.Listener {
                 main.postDelayed(recoverLive,delay);
                 return;
             }
+            // All bounded HLS edge seeks and available CDN switches failed.
+            // Keep the existing resolve budget and select the alternate AVC transport.
+            preferProgressive = true;
+            trace("live window exhausted");
         } else {
             recovery.cancel();
+            if (!source.hls) preferProgressive = false;
             failed(true);
             return;
         }

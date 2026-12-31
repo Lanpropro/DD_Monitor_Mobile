@@ -21,6 +21,34 @@ public final class BiliCatalogTest {
         } catch (IOException expected) {}
     }
 
+    private static JSONObject stream(boolean hls, String host, String codec, int qn) throws Exception {
+        JSONObject track = new JSONObject().put("codec_name",codec)
+            .put("base_url","/stream").put("current_qn",qn)
+            .put("url_info",new JSONArray().put(new JSONObject().put("host",host)));
+        JSONObject format = new JSONObject().put("format_name",hls ? "fmp4" : "flv")
+            .put("codec",new JSONArray().put(track));
+        return new JSONObject().put("protocol_name",hls ? "http_hls" : "http_stream")
+            .put("format",new JSONArray().put(format));
+    }
+
+    private static void fallback() throws Exception {
+        JSONObject hls = stream(true,"https://a.example.test","avc",250);
+        JSONObject flv = stream(false,"https://b.example.test","avc",150);
+        JSONObject both = new JSONObject().put("stream",new JSONArray().put(flv).put(hls));
+        check(BiliSource.select(both,false).hls, "default HLS unchanged");
+        BiliSource other = BiliSource.select(both,true);
+        check(!other.hls && other.current == 150 && other.qualities.has("150") && !other.qualities.has("250"),
+            "use FLV's actual quality after repeated live-window errors");
+        for (JSONObject rejected : new JSONObject[]{stream(false,"http://b.example.test","avc",250),
+                stream(false,"https://b.example.test","hevc",250)}) {
+            both.put("stream",new JSONArray().put(rejected).put(hls));
+            check(BiliSource.select(both,true).hls, "no cleartext or unsupported codec");
+        }
+        both.put("stream",new JSONArray().put(flv));
+        check(!BiliSource.select(both,false).hls,"FLV-only stream");
+        System.out.println("pass T01 bounded alternate transport and actual quality");
+    }
+
     private static void metadata() throws Exception {
         JSONObject init = new JSONObject().put("room_id", 2001).put("short_id", 5).put("uid", 9876543210L);
         JSONObject detail = new JSONObject(init.toString()).put("uname", "主播").put("title", "标题")
@@ -119,6 +147,7 @@ public final class BiliCatalogTest {
         metadata();
         thumbnails();
         batchRows();
+        fallback();
         if (args.length > 1 && args[0].equals("--batch")) {
             JSONArray ids = new JSONArray();
             for (int i = 1; i < args.length; i++) ids.put(Long.parseLong(args[i]));

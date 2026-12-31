@@ -34,6 +34,12 @@ Android 16 / API 36，x86_64 平板，2560 × 1600、320 dpi。公开 HLS，视�
 
 回归在专用平板打开明亮、运动的左右两路。断网后待提示出现、控件收起再联网，等首帧后无触摸截两张图。用 `gpui/tests/check-wall.ps1 -First a.png -Second b.png` 比较两格。另测一路手动暂停、退后台、删格及到期重试，核对日志和实际画面。暗场与静态画面需人工复核，不能用画面变化单独判定流畅度。
 
+## 0.7 实播窗口恢复
+
+专用 API 36 x86_64 平板四路全静音。一次第 4 格在诊断启动后 25.185、29.802、33.846 秒连续窗口过期，切到第二条 HLS 线路仍遇相同错误。重新解析三次均选择 HLS，90.849 秒停止，另三格至第 240 秒仍出帧。调用路径为 VideoSession.onPlayerError、LiveWindowRecovery.schedule、recoverLiveWindow、failed 与 BiliSource.select。对照时平台同时提供 HTTPS AVC 的 HLS 与 FLV 候选。模拟器解码负载和直播线路在变化，尚不能据此判断窗口过期的根因。
+
+同组重测时，HLS 定位与线路预算用尽后，在原有重试次数内优先选可用的 AVC FLV，下一次手动刷新仍从 HLS 开始。第 4 格 22.082 秒返回 FLV、实际 qn 250，30、90 和 180 秒累计输出 104、1870、4554 帧。第 1 格实际返回 qn 150。第 2 格在 55.957 秒复查为未开播，保持等待，手动补入新房间。此记录只验证恢复和等待路径。FLV 不支持直播定位，手动暂停或后台返回时重新取源，以免续播过时的缓冲。参考 [Media3 直播](https://developer.android.com/media/media3/exoplayer/live-streaming)和[格式支持](https://developer.android.com/media/media3/exoplayer/supported-formats)。
+
 ## 四路采样工具
 
 只在已准备四个公开房间、全部静音的独立 2560 × 1600 横屏 x86_64 模拟器上执行。按[测试包构建说明](../../gpui/README.md)安装独立 Android 测试 APK。先用一分钟检查窗口焦点和四个会话，再用 120 分钟进行连续采样。测试重启应用，直播流量由所在网络承担。仅使用专用测试设备。

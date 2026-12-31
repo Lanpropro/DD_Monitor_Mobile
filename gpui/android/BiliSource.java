@@ -63,7 +63,7 @@ final class BiliSource {
 
     static final class NoSource extends IOException {}
 
-    static BiliSource resolve(long room, int qn) throws Exception {
+    static BiliSource resolve(long room, int qn, boolean preferProgressive) throws Exception {
         JSONObject info = request("/room/v1/Room/room_init?id=" + room);
         if (!live(info.getInt("live_status"))) return null;
         long id = info.getLong("room_id");
@@ -73,18 +73,22 @@ final class BiliSource {
             + "&platform=android&play_type=0&protocol=0%2C1&qn=" + qn + "&room_id=" + id
             + "&s_locale=zh_CN&statistics=" + Uri.encode("{\"appId\":1,\"platform\":3,\"version\":\"6.25.0\",\"abtest\":\"\"}")
             + "&ts=" + System.currentTimeMillis()/1000;
-        return select(request(path).getJSONObject("playurl_info").getJSONObject("playurl"));
+        return select(request(path).getJSONObject("playurl_info").getJSONObject("playurl"),preferProgressive);
     }
 
-    static BiliSource select(JSONObject play) throws Exception {
+    static BiliSource select(JSONObject play, boolean preferProgressive) throws Exception {
         JSONArray streams = play.getJSONArray("stream");
-        for (String protocol : new String[]{"http_hls","http_stream"}) {
+        String[] protocols = preferProgressive ? new String[]{"http_stream","http_hls"}
+                : new String[]{"http_hls","http_stream"};
+        for (String protocol : protocols) {
             for (int s=0; s<streams.length(); s++) {
                 JSONObject stream = streams.getJSONObject(s);
                 if (!protocol.equals(stream.optString("protocol_name"))) continue;
                 JSONArray formats = stream.getJSONArray("format");
                 for (int f=0; f<formats.length(); f++) {
-                    JSONArray codecs = formats.getJSONObject(f).getJSONArray("codec");
+                    JSONObject format = formats.getJSONObject(f);
+                    if ("http_stream".equals(protocol) && !"flv".equals(format.optString("format_name"))) continue;
+                    JSONArray codecs = format.getJSONArray("codec");
                     for (int k=0; k<codecs.length(); k++) {
                         JSONObject codec = codecs.getJSONObject(k);
                         if (!"avc".equals(codec.optString("codec_name"))) continue;
