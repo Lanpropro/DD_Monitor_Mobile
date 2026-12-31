@@ -77,8 +77,7 @@ impl Viewer {
             None => p.title().to_string(),
             Some(id) => self
                 .follows
-                .lookup(id)
-                .or_else(|| self.follows.data.history.get(canonical(id)))
+                .viewing(id)
                 .map(|r| r.name.clone())
                 .unwrap_or_else(|| format!("B 站 · {id}")),
         }
@@ -93,7 +92,7 @@ impl Viewer {
             .unwrap_or_default()
             .as_secs();
         if self.follows.first_frame(id, time) {
-            if self.follows.lookup(id).is_none() {
+            if self.follows.viewing(id).is_none_or(|r| r.uid == 0) {
                 let token = self.follows.request(Request::History(id));
                 crate::video_bridge::command(&json!({"room":id,"token":token}).to_string());
             }
@@ -177,7 +176,7 @@ impl Viewer {
             ),
             Input::Room | Input::Direct => (
                 "B 站直播间",
-                "输入房间号或直播间链接",
+                "房间号、直播间链接或 B 站分享文案",
                 String::new(),
                 "解析",
                 512,
@@ -198,12 +197,19 @@ impl Viewer {
         match input {
             Input::Room | Input::Direct => {
                 self.follows.direct = input == Input::Direct;
-                if let Some(id) = catalog::parse_room(value) {
-                    self.resolve(id, self.follows.direct)
-                } else {
-                    self.follows.message =
-                        "请输入 B 站房间号或 live.bilibili.com 直播间链接".into();
-                    self.show_follow(Panel::RetryRoom)
+                match catalog::room_input(value) {
+                    Some(catalog::RoomInput::Number(id)) => self.resolve(id, self.follows.direct),
+                    Some(catalog::RoomInput::Short(key)) => {
+                        let token = self.follows.request(Request::Short(self.follows.direct));
+                        self.show_follow(Panel::Loading);
+                        crate::video_bridge::command(
+                            &json!({"share":key,"token":token}).to_string(),
+                        );
+                    }
+                    None => {
+                        self.follows.message = "请输入一个房间号或一条 B 站直播分享链接".into();
+                        self.show_follow(Panel::RetryRoom)
+                    }
                 }
                 return;
             }
@@ -303,16 +309,35 @@ impl Viewer {
                     }
                 }
             }
+            Request::Short(direct) => {
+                if self.follows.panel != Some(Panel::Loading) {
+                    return;
+                }
+                let room = serde_json::from_str::<Value>(data)
+                    .ok()
+                    .and_then(|r| r["room"].as_u64());
+                if let Some(id @ 1..=999_999_999_999) = room {
+                    self.resolve(id as usize, direct);
+                } else {
+                    self.follows.message = if room == Some(0) {
+                        "该短链没有直接指向 B 站直播间，请改用房号"
+                    } else {
+                        "短链暂时无法解析，请改用房号或直播间直链"
+                    }
+                    .into();
+                    self.show_follow(Panel::RetryRoom)
+                }
+            }
             Request::Lookup(requested, direct) => {
                 let room = serde_json::from_str::<Room>(data)
                     .ok()
-                    .filter(|r| r.id > 0 && r.platform == BILI);
+                    .filter(|r| r.valid() && r.uid > 0 && r.platform == BILI);
                 if self.follows.panel != Some(Panel::Loading) {
                     return;
                 }
                 let Some(room) = room.filter(|r| r.id == requested || r.alias == requested) else {
                     self.follows.message = if denied {
-                        "网络访问被拒绝，请检查系统权限后重试"
+                        "平台暂时限制访问，请稍后重试"
                     } else {
                         "无法获取房间资料，请检查房号和网络后重试"
                     }
@@ -367,6 +392,9 @@ impl Viewer {
         let previous = self.wall.generation;
         let result = self.wall.place_live(target, id);
         if result.is_ok() {
+            if let Some(room) = self.follows.candidate.take().filter(|r| r.id == id) {
+                self.follows.remember_direct(room);
+            }
             self.follows.data.apply_defaults(&mut self.wall, previous)
         }
         self.placed(result)
@@ -398,16 +426,20 @@ impl Viewer {
     fn confirm_follow(&mut self) {
         match self.follows.panel {
             Some(Panel::Candidate) => {
+                if self.follows.direct {
+                    if let Some(target) = self.follows.target {
+                        if let Some(r) = self.follows.candidate.as_ref() {
+                            self.place_here(target, r.id)
+                        }
+                    } else if self.follows.candidate.is_some() {
+                        self.show_follow(Panel::Place)
+                    }
+                    return;
+                }
                 let Some(r) = self.follows.candidate.take() else {
                     return;
                 };
-                if self.follows.direct {
-                    if let Some(target) = self.follows.target {
-                        self.place_here(target, r.id)
-                    } else {
-                        self.fail_follow("目标已变化，请重新选择")
-                    }
-                } else if let Some((i, added)) = self.follows.data.add(r, self.follows.folder) {
+                if let Some((i, added)) = self.follows.data.add(r, self.follows.folder) {
                     self.close_follow();
                     self.follows.filter();
                     self.follows.locate(i);
@@ -421,7 +453,7 @@ impl Viewer {
                 }
             }
             Some(Panel::Replace(target)) => {
-                if let Some(r) = self.follows.candidate.take() {
+                if let Some(r) = self.follows.candidate.as_ref() {
                     self.place_here(target, r.id)
                 }
             }
@@ -446,6 +478,25 @@ impl Viewer {
         let mut filter = false;
         let mut save = false;
         match action {
+            F::OnWall(id) => {
+                if self.wall.room_slot(id).is_none() {
+                    return;
+                }
+                if let Some(i) = self.follows.data.index(BILI, id) {
+                    self.show_follow(Panel::Details(i));
+                } else if self.follows.unreadable {
+                    self.fail_follow("请先到关注页重新读取本地名册");
+                } else {
+                    self.follows.folder = 0;
+                    self.follows.direct = false;
+                    if let Some(room) = self.follows.viewing(id).filter(|r| r.uid > 0).cloned() {
+                        self.follows.candidate = Some(room);
+                        self.show_follow(Panel::Candidate)
+                    } else {
+                        self.resolve(id, false)
+                    }
+                }
+            }
             F::Recent(id) => {
                 self.follows.cancel_target();
                 self.follows.clear();
@@ -483,20 +534,22 @@ impl Viewer {
             F::Prompt(input) => self.prompt_follow(input),
             F::Refresh => self.refresh_follows(),
             F::Retry => {
-                if self.follows.unreadable {
-                    self.follows = crate::following::Following::new(self.data_dir.as_deref())
-                } else if self.follows.unsaved {
-                    self.follows.message.clear();
-                    self.save_follows()
-                } else if self.follows.panel == Some(Panel::RetryRoom) {
+                if self.follows.panel == Some(Panel::RetryRoom) {
                     let direct = self.follows.direct;
                     self.close_follow();
                     if direct {
-                        self.show_follow(Panel::Picker);
+                        if self.follows.target.is_some() {
+                            self.show_follow(Panel::Picker);
+                        }
                         self.prompt_follow(Input::Direct)
                     } else {
                         self.prompt_follow(Input::Room)
                     }
+                } else if self.follows.unreadable {
+                    self.follows = crate::following::Following::new(self.data_dir.as_deref())
+                } else if self.follows.unsaved {
+                    self.follows.message.clear();
+                    self.save_follows()
                 } else {
                     self.follows.message.clear();
                     self.refresh_follows()

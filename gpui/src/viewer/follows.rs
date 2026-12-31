@@ -445,6 +445,7 @@ impl Viewer {
         } else {
             header = header
                 .child(button("多选", F::Manage, false, t, cx))
+                .child(button("直接观看", F::Prompt(Input::Direct), false, t, cx))
                 .child(tap(
                     label("＋ 添加关注", 15., 0xffffff)
                         .h(px(46.))

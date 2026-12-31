@@ -187,7 +187,11 @@ impl Viewer {
             Panel::Candidate => {
                 let r = f.candidate.as_ref().unwrap();
                 title = if f.direct {
-                    "确认放入直播墙"
+                    if f.target.is_some() {
+                        "确认放入直播墙"
+                    } else {
+                        "核对直播间"
+                    }
                 } else {
                     "添加本地关注"
                 }
@@ -206,7 +210,11 @@ impl Viewer {
                 }
                 footer = footer.child(b("取消", F::Dismiss, false)).child(b(
                     if f.direct {
-                        "放入此格"
+                        if f.target.is_some() {
+                            "放入此格"
+                        } else {
+                            "选位观看"
+                        }
                     } else {
                         "确认关注"
                     },

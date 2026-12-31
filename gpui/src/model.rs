@@ -227,7 +227,7 @@ impl Wall {
             return None;
         }
         Some(if visible {
-            "轻触空位添加房间，或从「关注」选主播"
+            "轻触空位添加房间"
         } else {
             "轻触唤回工具栏，再点空位添加房间"
         })
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn empty_hint_is_shared_by_the_whole_wall_and_never_covers_playback() {
         let mut w = Wall::default();
-        assert!(w.empty_hint(true).unwrap().contains("添加房间"));
+        assert_eq!(w.empty_hint(true), Some("轻触空位添加房间"));
         assert!(w.empty_hint(false).unwrap().contains("唤回"));
         w.act(Layouts);
         assert!(w.empty_hint(false).is_none());

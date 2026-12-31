@@ -1,6 +1,6 @@
 package io.github.lanpropro.ddmonitor.gpui;
 
-import android.net.Uri;
+import java.net.URLEncoder;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.InputStream;
@@ -76,7 +76,7 @@ final class BiliSource {
             + "&c_locale=zh_CN&channel=bili&codec=0&device=android&device_name=MuMu&dolby=1&format=0%2C2"
             + "&free_type=0&http=0&mask=0&mobi_app=android&network=wifi&no_playurl=0&only_audio=0&only_video=0"
             + "&platform=android&play_type=0&protocol=0%2C1&qn=" + qn + "&room_id=" + id
-            + "&s_locale=zh_CN&statistics=" + Uri.encode("{\"appId\":1,\"platform\":3,\"version\":\"6.25.0\",\"abtest\":\"\"}")
+            + "&s_locale=zh_CN&statistics=" + URLEncoder.encode("{\"appId\":1,\"platform\":3,\"version\":\"6.25.0\",\"abtest\":\"\"}","UTF-8")
             + "&ts=" + System.currentTimeMillis()/1000;
         return select(request(path).getJSONObject("playurl_info").getJSONObject("playurl"),preferProgressive);
     }

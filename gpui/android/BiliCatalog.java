@@ -80,6 +80,10 @@ final class BiliCatalog {
         }
     }
 
+    void resolveShare(int token, String key) {
+        submit(rooms, token, () -> BiliShare.resolve(key));
+    }
+
     void resolve(int token, long room) {
         submit(rooms, token, () -> lookup(room));
     }

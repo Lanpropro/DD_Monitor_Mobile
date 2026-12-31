@@ -161,6 +161,7 @@ public final class TabletActivity extends NativeActivity {
                 JSONObject request = new JSONObject(data);
                 int token = request.getInt("token");
                 if (request.has("room")) catalog.resolve(token, request.getLong("room"));
+                else if (request.has("share")) catalog.resolveShare(token, request.getString("share"));
                 else if (request.has("rooms")) catalog.refresh(token, request.getJSONArray("rooms"));
                 else if (request.has("identities")) catalog.identify(token, request.getJSONArray("identities"));
                 else if (request.has("url")) catalog.image(token, request.getString("url"), request.getBoolean("avatar"));

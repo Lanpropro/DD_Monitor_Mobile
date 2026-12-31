@@ -12,7 +12,65 @@ const FILE: &str = "follows-v1.json";
 const MAX_ROOM: usize = 999_999_999_999;
 const DEFAULT_GROUP: &str = "默认分组";
 
-// Parse an explicit Bilibili live URL or a room number. Never request an input URL.
+#[derive(Debug, PartialEq)]
+pub enum RoomInput<'a> {
+    Number(usize),
+    Short(&'a str),
+}
+
+// A share caption may contain numbers unrelated to the room. Accept one explicit
+// link, strip its tracking parameters and never forward the original input.
+pub fn room_input(text: &str) -> Option<RoomInput<'_>> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 4096 {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    // Count bare domains as well as addresses with a scheme.
+    if lower.matches("b23.tv/").count() + lower.matches("bilibili.com/").count() > 1 {
+        return None;
+    }
+    let mut links = lower.match_indices("://");
+    let link = if let Some((pos, _)) = links.next() {
+        if links.next().is_some() {
+            return None;
+        }
+        let prefix = lower[..pos]
+            .strip_suffix("https")
+            .or_else(|| lower[..pos].strip_suffix("http"))?;
+        if prefix.ends_with(|c: char| {
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    ':' | '/' | '=' | '@' | '?' | '.' | '%' | '\\' | '+' | '-'
+                )
+        }) {
+            return None;
+        }
+        text[prefix.len()..]
+            .split(|c: char| c.is_whitespace() || "，。！；、）】》」〉”’'\"<>,;)]".contains(c))
+            .next()?
+    } else {
+        text
+    };
+    let clean = link.split(['?', '#']).next()?;
+    let path = clean.split_once("://").map_or(clean, |(_, path)| path);
+    if let Some((host, key)) = path.split_once('/') {
+        if host.eq_ignore_ascii_case("b23.tv") {
+            let key = key.trim_end_matches('/');
+            if (1..=32).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Some(RoomInput::Short(key));
+            }
+            return None;
+        }
+    }
+    if clean != link && !path.contains('/') {
+        return None;
+    }
+    parse_room(clean).map(RoomInput::Number)
+}
+
+// Parse only the ID. No link supplied by the user or a redirect is opened directly.
 pub fn parse_room(text: &str) -> Option<usize> {
     let text = text.trim().to_ascii_lowercase();
     let number = if text.bytes().all(|b| b.is_ascii_digit()) {
@@ -492,6 +550,47 @@ mod tests {
             "https://b23.tv/abc",
         ] {
             assert_eq!(parse_room(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn share_caption_ignores_titles_tracking_and_arbitrary_hosts() {
+        use RoomInput::*;
+        for input in [
+            "【今晚 8 点】来直播间看！https://live.bilibili.com/55?share_id=123",
+            "直播中：HTTP://M.BILIBILI.COM/live/55，快来围观",
+            "https://live.bilibili.com/h5/55/。\n",
+            "55",
+            "live.bilibili.com/55#view",
+        ] {
+            assert_eq!(room_input(input), Some(Number(55)), "{input}");
+        }
+        for input in [
+            "分享 https://b23.tv/AbC123?source=app",
+            "B23.tv/AbC123",
+            "【现场】https://b23.tv/AbC123",
+        ] {
+            assert_eq!(room_input(input), Some(Short("AbC123")));
+        }
+        for input in [
+            "0",
+            "来 55 看直播",
+            "55?x",
+            "https://b23.tv/AbC.123",
+            "https://b23.tv/a/b",
+            "https://b23.tv/test%2Ffoo",
+            "javascript:https://b23.tv/test",
+            "live.bilibili.com/55 https://b23.tv/test",
+            "https://b23.tv/test b23.tv/other",
+            "https://b23.tv@another.example/abc",
+            "ftp://live.bilibili.com/55",
+            "https://www.bilibili.com/video/abc",
+            "https://other.example/?to=https://live.bilibili.com/55",
+            "myschemehttps://b23.tv/Abc",
+            "https://live.bilibili.com/55 https://b23.tv/abc",
+            "https://b23.tv/123456789012345678901234567890123",
+        ] {
+            assert!(room_input(input).is_none(), "{input}");
         }
     }
 

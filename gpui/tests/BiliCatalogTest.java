@@ -31,6 +31,24 @@ public final class BiliCatalogTest {
             .put("format",new JSONArray().put(format));
     }
 
+    private static void shares() throws Exception {
+        check(BiliShare.shortUrl("ABcd123").toString().equals("https://b23.tv/ABcd123"),"preserve share case");
+        for(String bad:new String[]{"", "foo?token=abc", "../wrong", "a/b", "a#b", "a%2Fb", "example.org"})
+            try { BiliShare.shortUrl(bad); throw new AssertionError("unsafe share"); }
+            catch(IOException expected) {}
+        for(String ok:new String[]{"https://live.bilibili.com/55?track=1","http://live.bilibili.com/blanc/55/",
+                "//m.live.bilibili.com/h5/55#abc","https://m.bilibili.com/live/55?source=web"})
+            check(BiliShare.roomId(ok)==55,"live share redirect");
+        for(String bad:new String[]{null,"","https://b23.tv/abc","https://www.bilibili.com/video/55",
+                "https://live.bilibili.com@other.test/55","https://u@live.bilibili.com/55",
+                "https://live.bilibili.com:8888/55","https://live.bilibili.com.invalid/55",
+                "file://live.bilibili.com/55","https://live.bilibili.com/55/sub",
+                "https://live.bilibili.com/%35%35","https://live.bilibili.com/1234567890123",
+                "https://live.bilibili.com/0","https://example.org/?url=https://live.bilibili.com/55"})
+            check(BiliShare.roomId(bad)==0,"must not follow arbitrary redirect");
+        System.out.println("pass Bilibili share allowlist, one redirect, no arbitrary URL");
+    }
+
     private static void fallback() throws Exception {
         JSONObject hls = stream(true,"https://a.example.test","avc",250);
         JSONObject flv = stream(false,"https://b.example.test","avc",150);
@@ -159,6 +177,24 @@ public final class BiliCatalogTest {
         thumbnails();
         batchRows();
         fallback();
+        shares();
+        if(args.length>1 && args[0].equals("--watch")) {
+            for(int i=1; i<args.length; i++) {
+                long id=Long.parseLong(args[i]);
+                JSONObject room=BiliCatalog.lookup(id);
+                long canonical=room.getLong("id");
+                BiliSource source=BiliSource.resolve(canonical,250,i>1);
+                if(source==null) {
+                    System.out.println("public room="+id+" off air");
+                    continue;
+                }
+                check(source.current>0 && source.qualities.has(String.valueOf(source.current)),"actual quality");
+                check(!source.urls.isEmpty() && source.urls.stream().allMatch(u->u.startsWith("https://")),"secure transport");
+                System.out.println("public room="+id+" canonical="+canonical+" qn="+source.current+" choices="+
+                    source.qualities.length()+" transport="+(source.hls?"HLS":"FLV")+" routes="+source.urls.size());
+            }
+            return;
+        }
         if (args.length > 1 && args[0].equals("--batch")) {
             JSONArray ids = new JSONArray();
             for (int i = 1; i < args.length; i++) ids.put(Long.parseLong(args[i]));

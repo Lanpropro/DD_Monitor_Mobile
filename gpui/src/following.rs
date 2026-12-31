@@ -40,6 +40,7 @@ pub enum Panel {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FollowAction {
     Recent(usize),
+    OnWall(usize),
     PauseHistory,
     ClearHistory,
     Add,
@@ -81,6 +82,7 @@ pub enum FollowAction {
 pub enum Request {
     Text(Input),
     Lookup(usize, bool),
+    Short(bool),
     Refresh(Vec<usize>),
     History(usize),
     VerifyImport(Vec<usize>),
@@ -106,6 +108,8 @@ pub struct Following {
     pub requests: HashMap<usize, Request>,
     pub queued: VecDeque<usize>,
     pub visited: HashSet<usize>,
+    // Room cards resolved for a temporary watch are not a persisted follow.
+    transient: HashMap<usize, Room>,
     pub foreground: bool,
     pub unreadable: bool,
     pub unsaved: bool,
@@ -161,8 +165,12 @@ impl Following {
     }
     pub fn cancel_input(&mut self) {
         self.release_picker();
-        self.requests
-            .retain(|_, r| !matches!(r, Request::Lookup(..) | Request::Text(_)));
+        self.requests.retain(|_, r| {
+            !matches!(
+                r,
+                Request::Lookup(..) | Request::Short(_) | Request::Text(_)
+            )
+        });
         self.candidate = None;
         self.direct = false;
         self.plan = None;
@@ -250,9 +258,30 @@ impl Following {
             .index(BILI, canonical(id))
             .map(|i| &self.data.entries[i].room)
     }
+    pub fn viewing(&self, id: usize) -> Option<&Room> {
+        let id = canonical(id);
+        self.lookup(id)
+            .or_else(|| self.transient.get(&id))
+            .or_else(|| self.data.history.get(id))
+    }
+    pub fn remember_direct(&mut self, room: Room) {
+        if room.platform == BILI && room.valid() && self.lookup(room.id).is_none() {
+            self.transient.insert(room.id, room);
+        }
+    }
+    pub fn retain_wall(&mut self, wall: &Wall) {
+        self.visited.retain(|id| wall.room_slot(*id).is_some());
+        self.transient.retain(|id, _| wall.room_slot(*id).is_some());
+    }
     pub fn first_frame(&mut self, id: usize, time: u64) -> bool {
         let id = canonical(id);
-        !self.unreadable && self.visited.insert(id) && self.data.record(id, time)
+        if self.unreadable || !self.visited.insert(id) || !self.data.record(id, time) {
+            return false;
+        }
+        if let Some(room) = self.transient.get(&id) {
+            self.data.history.update(room.clone());
+        }
+        true
     }
     pub fn queue_refresh(&mut self) {
         if self.pending() != 0 {
@@ -288,6 +317,34 @@ impl Following {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporary_watch_keeps_verified_title_without_following_or_forcing_history() {
+        let mut f = Following::new(None);
+        let mut wall = Wall::default();
+        let room = Room {
+            id: 121,
+            uid: 300,
+            platform: BILI.into(),
+            name: "临时主播".into(),
+            ..Default::default()
+        };
+        wall.place_live(wall.target(1).unwrap(), room.id).unwrap();
+        f.remember_direct(room.clone());
+        f.retain_wall(&wall);
+        assert_eq!(f.viewing(121), Some(&room));
+        assert!(f.lookup(121).is_none() && f.data.history.recent.is_empty());
+        assert!(f.first_frame(121, 100));
+        assert_eq!(f.data.history.get(121), Some(&room));
+        f.data.clear_history();
+        wall.swap(1, 2);
+        f.retain_wall(&wall);
+        assert_eq!(f.viewing(121), Some(&room));
+        f.data.history.paused = true;
+        assert!(!f.first_frame(121, 101));
+        f.retain_wall(&Wall::default());
+        assert!(f.viewing(121).is_none());
+        assert!(f.visited.is_empty() && f.data.entries.is_empty());
+    }
     #[test]
     fn first_frame_tracks_a_continuous_session_only_once() {
         let mut f = Following::new(None);
@@ -371,12 +428,14 @@ mod tests {
         f.data.picker_live = true;
         assert_eq!(f.picker(&w), [1]);
         let token = f.request(Request::Lookup(99, true));
+        let share = f.request(Request::Short(true));
         f.queue_refresh();
         f.cancel_target();
         f.foreground = false;
         assert!(f.next_refresh().is_none());
         f.foreground = true;
         assert!(!f.requests.contains_key(&token));
+        assert!(!f.requests.contains_key(&share));
         assert!(f.target.is_none());
         assert!(w.slots[1].is_none());
         assert_eq!(f.next_refresh().unwrap().1, [1, 2, 3]);

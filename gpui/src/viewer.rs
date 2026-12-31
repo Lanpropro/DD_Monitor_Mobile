@@ -883,7 +883,23 @@ impl Viewer {
             .top(px(top + 5.))
             .child(self.gesture_guard(Action::Stay, cx))
             .when(width >= 406., |e| e.child(title))
-            .when(width >= 306., |e| e.child(room))
+            .when(width >= 306., |e| {
+                if let Some(id) = p.live {
+                    let action = Action::Follow(F::OnWall(crate::placement::canonical(id)));
+                    e.child(tap(
+                        div()
+                            .h(px(44.))
+                            .flex()
+                            .items_center()
+                            .child(room)
+                            .child(self.gesture_guard(action, cx)),
+                        action,
+                        cx,
+                    ))
+                } else {
+                    e.child(room)
+                }
+            })
             .child(div().flex_1())
             .child(tap(
                 div()
@@ -1191,18 +1207,33 @@ impl Viewer {
                 98.
             };
             if height > bottom + 40. {
+                let message = surface()
+                    .h(px(48.))
+                    .px(px(16.))
+                    .gap(px(12.))
+                    .rounded(px(12.))
+                    .bg(rgb(0x25282c))
+                    .child(label(text, 14., MUTED));
+                let message = if self.visible {
+                    tap(
+                        message
+                            .relative()
+                            .child(div().h(px(16.)).w(px(1.)).bg(rgb(0x55595f)))
+                            .child(label("输入房号或链接", 14., Theme::new(false).accent))
+                            .child(icon("right", 14., Theme::new(false).accent))
+                            .child(self.overlay_guard()),
+                        Action::Follow(F::Prompt(crate::following::Input::Direct)),
+                        cx,
+                    )
+                } else {
+                    message
+                };
                 wall = wall.child(
-                    at(0., height - bottom, width, 44.)
+                    at(0., height - bottom, width, 48.)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            label(text, 15., MUTED)
-                                .rounded(px(12.))
-                                .h(px(44.))
-                                .px(px(17.))
-                                .bg(rgb(0x25282c)),
-                        ),
+                        .child(message),
                 );
             }
         }
@@ -1639,9 +1670,7 @@ impl Render for Viewer {
         if let Some(i) = self.follows.scroll_to.take() {
             self.anchor.set(Some(i))
         }
-        self.follows
-            .visited
-            .retain(|id| self.wall.room_slot(*id).is_some());
+        self.follows.retain_wall(&self.wall);
         self.wall.sync_secondary();
         self.chat.prune(&self.wall);
         let mut outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
