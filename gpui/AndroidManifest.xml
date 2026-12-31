@@ -17,7 +17,8 @@
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="false"
-        android:label="DD Monitor GPUI"
+        android:label="DD Monitor"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <activity
             android:name=".TabletActivity"

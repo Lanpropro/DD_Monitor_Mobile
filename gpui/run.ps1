@@ -1,4 +1,4 @@
-param([switch]$Arm64, [string]$Serial)
+param([switch]$Arm64, [string]$Serial, [switch]$Pilot)
 $ErrorActionPreference = 'Stop'
 if (-not $env:ANDROID_HOME) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
 if (-not $env:JAVA_HOME) { throw 'Set JAVA_HOME to the JDK directory.' }
@@ -46,14 +46,28 @@ function Get-TargetDevice {
     if ($LASTEXITCODE -or $actual -ne 'arm64-v8a') { throw 'Specify a connected ARM64 tablet.' }
     return $Serial
 }
-$device = Get-TargetDevice
+if ($Pilot -and $Serial) { throw 'Pilot builds do not access devices.' }
+$device = if (-not $Pilot) { Get-TargetDevice }
+$originalFlags = $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    & cargo build --locked --target $target --lib
+    if ($Pilot) {
+        # Keep local source and build paths out of panic messages in tester builds.
+        $flags = @('-C', "link-arg=--target=${target}26", '-C', 'link-arg=-Wl,-z,max-page-size=16384')
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+        $flags += "--remap-path-prefix=$cargoHome=/cargo"
+        $flags += "--remap-path-prefix=$env:CARGO_TARGET_DIR=/target"
+        $flags += "--remap-path-prefix=$PSScriptRoot=/gpui"
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+    }
+    $configuration = if ($Pilot) { 'pilot' } else { 'dev' }
+    & cargo build --locked --target $target --lib --profile $configuration
     if ($LASTEXITCODE) { throw "cargo build failed ($LASTEXITCODE)" }
-    $library = Join-Path $env:CARGO_TARGET_DIR "$target\debug\libddmonitor_gpui.so"
-    $output = Join-Path $env:CARGO_TARGET_DIR "apk\$abi"
-    & "$PSScriptRoot\package.ps1" -Library $library -OutputDir $output -Abi $abi
+    $folder = if ($Pilot) { 'pilot' } else { 'debug' }
+    $library = Join-Path $env:CARGO_TARGET_DIR "$target\$folder\libddmonitor_gpui.so"
+    $apkDir = if ($Pilot) { 'apk\pilot' } else { 'apk' }
+    $output = Join-Path $env:CARGO_TARGET_DIR "$apkDir\$abi"
+    & "$PSScriptRoot\package.ps1" -Library $library -OutputDir $output -Abi $abi -Pilot:$Pilot
     if (-not $device) { return }
     if ((Get-TargetDevice) -ne $device) { throw "The $avd emulator changed during the build." }
     & $adb -s $device install -r (Join-Path $output 'ddmonitor-gpui.apk')
@@ -62,5 +76,6 @@ try {
     $result
     if ($LASTEXITCODE -or $result -notcontains 'Status: ok') { throw 'Failed to launch DD Monitor GPUI.' }
 } finally {
+    if ($Pilot) { $env:CARGO_ENCODED_RUSTFLAGS = $originalFlags }
     Pop-Location
 }

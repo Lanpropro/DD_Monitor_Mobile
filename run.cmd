@@ -2,6 +2,7 @@
 setlocal
 chcp 65001 >nul
 pushd "%~dp0"
+if /i "%~1"=="--gpui-pilot" goto pilot
 if /i "%~1"=="--gpui-arm64" goto arm
 if /i "%~1"=="--gpui-tablet" goto tablet
 if /i "%~1"=="--gpui" goto gpui
@@ -18,6 +19,12 @@ exit /b %MOBILE_EXIT%
 
 :tablet
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0gpui\launch-tablet.ps1" -Apk "%~2" %3 %4
+set "MOBILE_EXIT=%ERRORLEVEL%"
+popd
+exit /b %MOBILE_EXIT%
+
+:pilot
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0gpui\run.ps1" -Arm64 -Pilot
 set "MOBILE_EXIT=%ERRORLEVEL%"
 popd
 exit /b %MOBILE_EXIT%

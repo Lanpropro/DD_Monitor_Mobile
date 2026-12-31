@@ -20,6 +20,12 @@ android {
     signingConfigs.debug {
         storeFile file(providers.gradleProperty('debugKey').get())
     }
+    buildTypes {
+        pilot {
+            debuggable false
+            signingConfig signingConfigs.debug
+        }
+    }
     packaging.jniLibs.keepDebugSymbols += ['**/libddmonitor_gpui.so']
 }
 dependencies {

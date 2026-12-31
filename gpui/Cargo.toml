@@ -29,6 +29,11 @@ async-channel = "2.5"
 [profile.dev]
 debug = 0
 
+# Keep optimized tablet trials separate from emulator development builds.
+[profile.pilot]
+inherits = "release"
+strip = "symbols"
+opt-level = 1
 
 # The API 36 emulator's Vulkan driver crashes in vkSetDebugUtilsObjectNameEXT.
 # Keep assertions in our code while using wgpu's non-debug instance flags.

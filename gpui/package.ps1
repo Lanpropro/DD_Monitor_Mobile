@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Library,
     [Parameter(Mandatory)][string]$OutputDir,
     [Parameter(Mandatory)][ValidateSet('x86_64','arm64-v8a')][string]$Abi,
-    [string]$Keystore
+    [string]$Keystore,
+    [switch]$Pilot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +38,7 @@ if (-not $Keystore) {
     if (-not $androidUser) { $androidUser = Join-Path $env:USERPROFILE '.android' }
     $Keystore = Join-Path $androidUser 'debug.keystore'
     if (-not (Test-Path -LiteralPath $Keystore -PathType Leaf)) {
+        if ($Pilot) { throw 'Pilot builds require the existing internal signing key.' }
         $Keystore = Join-Path $OutputDir 'debug.keystore'
         if (-not (Test-Path -LiteralPath $Keystore -PathType Leaf)) {
             $keytool = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\keytool.exe' } else { 'keytool.exe' }
@@ -53,9 +55,14 @@ Copy-Item -LiteralPath $Library -Destination (Join-Path $native 'libddmonitor_gp
 $gradle = if (Test-Path -LiteralPath "$PSScriptRoot\..\android\gradlew.bat") {
     "$PSScriptRoot\..\android\gradlew.bat"
 } else { 'gradle.bat' }
-& $gradle -p $PSScriptRoot --console=plain --max-workers=3 "-PoutputDir=$OutputDir" "-PdebugKey=$Keystore" assembleDebug
+$variant = if ($Pilot) { 'pilot' } else { 'debug' }
+$buildArgs = @('-p', $PSScriptRoot, '--console=plain', "-PoutputDir=$OutputDir", "-PdebugKey=$Keystore")
+if ($env:CARGO_NET_OFFLINE -eq 'true') { $buildArgs += '--offline' }
+if ($env:CARGO_BUILD_JOBS -eq '1') { $buildArgs += '--max-workers=1' } else { $buildArgs += '--max-workers=3' }
+$task = if ($Pilot) { 'assemblePilot' } else { 'assembleDebug' }
+& $gradle @buildArgs $task
 if ($LASTEXITCODE) { throw "Android build failed ($LASTEXITCODE)" }
-$built = Get-ChildItem -LiteralPath "$OutputDir\build\outputs\apk\debug" -Filter '*.apk'
+$built = Get-ChildItem -LiteralPath "$OutputDir\build\outputs\apk\$variant" -Filter '*.apk'
 if (@($built).Count -ne 1) { throw 'Expected a single APK.' }
 Copy-Item -LiteralPath $built.FullName -Destination $apk -Force
 & "$tools\apksigner.bat" verify $apk
