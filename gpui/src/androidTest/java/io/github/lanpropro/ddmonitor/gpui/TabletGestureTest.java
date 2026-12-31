@@ -96,9 +96,13 @@ public final class TabletGestureTest extends Instrumentation {
         boolean[] valid = {false};
         runOnMainSync(() -> {
             View root = activity.getWindow().getDecorView();
-            valid[0] = activity.hasWindowFocus() && root.getWidth() == 2560 && root.getHeight() == 1600;
+            // Only the read-only four-stream fixture has no pixel-based gestures.
+            boolean reduced = soakMinutes > 0 && root.getWidth() == 1280 && root.getHeight() == 800
+                && root.getResources().getDisplayMetrics().densityDpi == 160;
+            boolean full = root.getWidth() == 2560 && root.getHeight() == 1600;
+            valid[0] = activity.hasWindowFocus() && (full || reduced);
         });
-        if (!valid[0]) throw new IllegalStateException("Expected the focused 2560x1600 tablet test window");
+        if (!valid[0]) throw new IllegalStateException("Expected a focused 2560x1600 tablet (1280x800 mdpi also allowed for four)");
     }
 
     private void doubleTap() {
