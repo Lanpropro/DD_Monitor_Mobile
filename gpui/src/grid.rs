@@ -351,6 +351,61 @@ impl Layouts {
     }
 }
 
+// Combinations store geometry, never a mutable index into the user's layout catalogue.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Frozen {
+    pub(crate) grid: Grid,
+    pub name: String,
+    pub locked: bool,
+    pub portrait: Option<bool>,
+}
+impl Frozen {
+    pub fn valid(&self) -> bool {
+        self.grid.valid() && (valid_name(&self.name) || PRESETS.iter().any(|p| p.0 == self.name))
+    }
+    pub fn cells(&self) -> Vec<Rect> {
+        self.grid.cells()
+    }
+    fn layout(&self, pair: Option<usize>) -> Layout {
+        Layout {
+            name: self.name.chars().take(12).collect(),
+            grid: self.grid.clone(),
+            locked: self.locked,
+            portrait: self.portrait,
+            pair,
+        }
+    }
+}
+impl Layouts {
+    pub fn freeze(&self, id: usize) -> Frozen {
+        let l = &self.entries[id];
+        Frozen {
+            grid: l.grid.clone(),
+            name: l.name.clone(),
+            locked: l.locked,
+            portrait: l.portrait,
+        }
+    }
+    pub fn restore(&mut self, geometry: &Frozen, other: Option<&Frozen>) -> Option<usize> {
+        if !geometry.valid() || other.is_some_and(|v| !v.valid()) {
+            return None;
+        }
+        for i in 0..self.len() {
+            if self.freeze(i) == *geometry
+                && other.is_none_or(|v| self.pair(i).is_some_and(|j| self.freeze(j) == *v))
+            {
+                return Some(i);
+            }
+        }
+        let i = self.len();
+        self.entries.push(geometry.layout(other.map(|_| i + 1)));
+        if let Some(other) = other {
+            self.entries.push(other.layout(Some(i)));
+        }
+        Some(i)
+    }
+}
+
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 12 && !name.chars().any(char::is_control)
 }

@@ -6,7 +6,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Status {
     pub state: String,
     pub current: usize,

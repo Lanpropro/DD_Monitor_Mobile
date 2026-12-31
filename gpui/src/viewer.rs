@@ -50,6 +50,7 @@ fn motion_enabled() -> bool {
 
 mod account_panel;
 mod chat_panel;
+mod combo_panel;
 mod design;
 mod follow_actions;
 mod follow_panel;
@@ -73,6 +74,7 @@ const PAGES: [(Page, &str, &str); 3] = [
 
 struct Viewer {
     wall: Wall,
+    combos: crate::combinations::Editor,
     accounts: crate::accounts::Accounts,
     monitor: crate::monitor::Monitor,
     notice_timer: Option<Task<()>>,
@@ -141,6 +143,8 @@ impl Viewer {
                                 view.accounts.preview(report);
                             } else if let Some(report) = data.strip_prefix("diagnostics:") {
                                 view.diagnostics.update(report);
+                            } else if generation == combo_panel::INPUT {
+                                view.combo_input(&data)
                             } else if generation == chat_panel::INPUT {
                                 view.chat_input(&data);
                             } else if generation != 0 {
@@ -204,6 +208,7 @@ impl Viewer {
         let mut view = Self {
             last_output: String::new(),
             accounts: Default::default(),
+            combos: Default::default(),
             monitor: Default::default(),
             notice_timer: None,
             diagnostics: Default::default(),
@@ -367,6 +372,16 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Combination(edit) = action {
+            self.edit_combo(edit, cx);
+            return;
+        }
+        if self.wall.overlay == Some(Overlay::Combinations)
+            && matches!(action, Action::Back | Action::Dismiss)
+        {
+            self.edit_combo(crate::combinations::Edit::Cancel, cx);
+            return;
+        }
         if let Action::Monitor(edit) = action {
             self.edit_monitor(edit, cx);
             cx.notify();
@@ -870,7 +885,43 @@ impl Viewer {
                 e.bg(rgb(0x101114))
             });
         if let Some(p) = self.wall.slots[i] {
-            if p.live.is_some() {
+            if p.missing {
+                tile = tile.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(label("平台不可用", 15., MUTED)),
+                );
+                if controls {
+                    tile = tile.child(tap(
+                        surface()
+                            .size(px(44.))
+                            .absolute()
+                            .top(px(top + 4.))
+                            .right(px(4.))
+                            .child(icon("close", 18., WHITE))
+                            .child(self.gesture_guard(Action::Remove, cx)),
+                        Action::Remove,
+                        cx,
+                    ));
+                    let pick = Action::Follow(F::InPlace(i));
+                    tile = tile.child(tap(
+                        surface()
+                            .absolute()
+                            .left(px((r.w * w / 2. - 61.).max(0.)))
+                            .top(px((r.h * h / 2. + 12.).min((r.h * h - 54.).max(0.))))
+                            .w(px(118.))
+                            .h(px(46.))
+                            .bg(rgb(0x007ba8))
+                            .child(label("替换主播", 15., WHITE))
+                            .child(self.gesture_guard(pick, cx)),
+                        pick,
+                        cx,
+                    ));
+                }
+            } else if p.live.is_some() {
                 if self.diagnostics.active() {
                     let stats = self.diagnostics.label(i);
                     if self.diagnostics.bounds {
@@ -931,7 +982,7 @@ impl Viewer {
                         .h(px(24.)),
                 );
             }
-            if p.comments && p.live.is_none() {
+            if p.comments && p.live.is_none() && !p.missing {
                 tile = tile.child(
                     div()
                         .absolute()
@@ -963,7 +1014,7 @@ impl Viewer {
                         ),
                 );
             }
-            if controls {
+            if controls && !p.missing {
                 let bottom =
                     if r.y + r.h < 0.99 || self.wall.dock == Dock::Bar && !self.wall.fullscreen {
                         6.
@@ -1102,7 +1153,7 @@ impl Viewer {
             if place {
                 if let Some(p) = self.wall.slots[i] {
                     box_ = box_
-                        .when(p.live.is_none(), |b| {
+                        .when(p.live.is_none() && !p.missing, |b| {
                             b.child(
                                 img(self.art[p.room].clone())
                                     .absolute()
@@ -1127,6 +1178,7 @@ impl Viewer {
 
     fn dialog(&self, overlay: Overlay, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let (title, body) = match overlay {
+            Overlay::Combinations => return self.combo_dialog(width, height, cx),
             Overlay::Follow => return self.follow_panel(width, height, cx),
             Overlay::Layouts => {
                 let cw = ((width - 110.) / 4.).min(216.);
@@ -1189,6 +1241,15 @@ impl Viewer {
                             .justify_between()
                             .items_center()
                             .child(edit)
+                            .child(tap(
+                                surface().w(px(136.)).h(px(46.)).bg(rgb(PANEL)).child(label(
+                                    "直播间组合",
+                                    15.,
+                                    WHITE,
+                                )),
+                                Action::Combination(crate::combinations::Edit::Browse),
+                                cx,
+                            ))
                             .child(tap(
                                 surface().w(px(156.)).h(px(46.)).bg(rgb(PANEL)).child(label(
                                     if self.wall.layouts.locked(self.wall.preset) {

@@ -9,6 +9,8 @@ mod catalog;
 #[cfg(any(test, target_os = "android"))]
 mod chat;
 #[cfg(any(test, target_os = "android"))]
+mod combinations;
+#[cfg(any(test, target_os = "android"))]
 mod diagnostics;
 #[cfg(any(test, target_os = "android"))]
 mod following;

@@ -163,6 +163,8 @@ pub struct Catalog {
     pub history: crate::history::History,
     #[serde(default)]
     pub settings: crate::monitor::Settings,
+    #[serde(default)]
+    pub sets: crate::combinations::Library,
     pub groups: Vec<String>,
     pub view: View,
     pub columns: usize,
@@ -181,6 +183,7 @@ impl Default for Catalog {
             entries: Vec::new(),
             history: Default::default(),
             settings: Default::default(),
+            sets: Default::default(),
             groups: vec![DEFAULT_GROUP.to_owned()],
             view: View::Cover,
             columns: 0,
@@ -372,6 +375,7 @@ impl Catalog {
         self.version == 1
             && self.history.valid()
             && self.settings.valid()
+            && self.sets.valid()
             && self.columns <= 12
             && self
                 .groups

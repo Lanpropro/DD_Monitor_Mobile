@@ -12,6 +12,7 @@ use std::{fs, io, path::Path, time::Instant};
 const FILE: &str = "wall-v1.json";
 #[derive(Serialize, Deserialize)]
 enum Room {
+    Missing,
     Bilibili(usize),
     Sample(usize),
 }
@@ -44,6 +45,7 @@ impl Wall {
         let slots = self.slots.map(|p| {
             p.map(|p| Entry {
                 room: match p.live {
+                    None if p.missing => Room::Missing,
                     None => Room::Sample(p.room),
                     Some(id) => Room::Bilibili(canonical(id)),
                 },
@@ -95,6 +97,10 @@ impl Wall {
         for (i, entry) in data.slots.into_iter().enumerate() {
             let Some(e) = entry else { continue };
             let mut p = match e.room {
+                Room::Missing => Preview {
+                    missing: true,
+                    ..Preview::new(0)
+                },
                 Room::Sample(room) if room < ROOMS.len() && e.quality < QUALITY.len() => {
                     Preview::new(room)
                 }

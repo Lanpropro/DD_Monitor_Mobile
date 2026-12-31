@@ -123,7 +123,11 @@ impl Viewer {
                         13.,
                         t.muted,
                     ))
-                    .child(label("2 示例组合", 13., t.muted)),
+                    .child(label(
+                        format!("{} 组合", self.follows.data.sets.entries.len()),
+                        13.,
+                        t.muted,
+                    )),
             )
             .child(
                 at(0., 114., side, height - 114.)
@@ -671,15 +675,18 @@ impl Viewer {
                             ))
                         }
                     } else if m == 1 {
-                        for (i, name) in [(6, "主画面 + 2 小"), (3, "四分")] {
+                        let sets = &self.follows.data.sets.entries;
+                        for s in sets.iter().take(12) {
+                            line =
+                                line.child(self.combo_card(s, ((w - 16.) * 0.5).max(270.), t, cx));
+                        }
+                        if sets.is_empty() {
                             line = line.child(tap(
                                 t.row()
-                                    .h(px(80.))
-                                    .w(px((w - 16.) * 0.5))
                                     .rounded(px(12.))
-                                    .child(self.miniature(i, 74., 46., false, cx))
-                                    .child(label(name, 15., t.text)),
-                                Action::Profile(Open(Section::Sets)),
+                                    .child(icon("layout", 20., t.accent))
+                                    .child(label("将当前直播墙保存为组合", 15., t.accent)),
+                                Action::Combination(crate::combinations::Edit::New),
                                 cx,
                             ));
                         }
@@ -738,11 +745,7 @@ impl Viewer {
             }
             Section::Monitor => body = body.child(self.monitor_page(t, cx)),
             Section::History => body = body.child(self.history_rows(w, t, cx)),
-            Section::Sets => {
-                body = body.child(note(
-                    "示例布局不含真实房间。可在直播墙切换预设，组合保存将在后续开放。",
-                ))
-            }
+            Section::Sets => body = body.child(self.combo_list(w, t, cx)),
             Section::Store => body = body.child(note("暂无适配此开发版的扩展。")),
             Section::Accounts => body = body.child(self.account_panel(t, cx)),
             _ => body = body.child(note("暂无本地数据，此功能尚未接入。")),

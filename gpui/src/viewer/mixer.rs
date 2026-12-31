@@ -12,7 +12,7 @@ impl Viewer {
             .iter()
             .enumerate()
             .take(self.wall.rectangles(self.wall.preset).len())
-            .filter_map(|(i, p)| p.map(|room| (i, room)))
+            .filter_map(|(i, p)| p.filter(|p| !p.missing).map(|room| (i, room)))
             .collect();
         rooms.sort_by_key(|(i, _)| Some(*i) != self.wall.selected);
 

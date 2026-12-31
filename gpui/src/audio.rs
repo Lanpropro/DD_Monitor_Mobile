@@ -192,7 +192,7 @@ impl Audio {
 impl Wall {
     pub fn audible(&self, i: usize) -> bool {
         let a = &self.audio;
-        if a.silent || self.slots[i].is_none() || a.volume(i) == 0 {
+        if a.silent || self.slots[i].is_none_or(|p| p.missing) || a.volume(i) == 0 {
             return false;
         }
         if self.fullscreen {

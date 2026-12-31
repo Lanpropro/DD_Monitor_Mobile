@@ -49,6 +49,7 @@ pub enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Overlay {
+    Combinations,
     Follow,
     Mixer,
     Editor,
@@ -69,6 +70,7 @@ pub enum Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Combination(crate::combinations::Edit),
     Monitor(crate::monitor::Edit),
     Account(crate::accounts::Edit),
     Chat(crate::chat::Edit),
@@ -116,6 +118,7 @@ pub struct Preview {
     // Artwork index for samples, stable status index for live sessions.
     pub room: usize,
     pub live: Option<usize>,
+    pub missing: bool,
     pub paused: bool,
     pub zoom: f32,
     pub fit: crate::monitor::Fit,
@@ -129,6 +132,7 @@ impl Preview {
         Self {
             room,
             live: None,
+            missing: false,
             paused: false,
             zoom: 1.,
             fit: Default::default(),
@@ -146,10 +150,12 @@ impl Preview {
             Some(7777 | 545068) => "B 站 · 7777",
             Some(55 | 21144080) => "B 站 · 55",
             Some(_) => "B 站直播",
+            None if self.missing => "平台不可用",
             None => ROOMS[self.room].0,
         }
     }
 }
+#[derive(Clone)]
 pub struct Wall {
     pub status: [crate::playback::Status; 16],
     pub(crate) generation: usize,
@@ -304,7 +310,8 @@ impl Wall {
                     }
                 }
             }
-            Action::Monitor(_)
+            Action::Combination(_)
+            | Action::Monitor(_)
             | Action::Account(_)
             | Action::Chat(_)
             | Action::Diagnostic(_)

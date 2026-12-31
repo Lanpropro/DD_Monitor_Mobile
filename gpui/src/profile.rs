@@ -81,7 +81,7 @@ impl Default for Preferences {
         }
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Profile {
     pub section: Section,
     pub detail: Option<usize>,

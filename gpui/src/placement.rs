@@ -98,8 +98,9 @@ impl Wall {
             slot,
             preset: self.preset,
             occupant,
-            waiting: occupant
-                .is_some_and(|p| p.live.is_some() && self.status[p.room].state == "waiting"),
+            waiting: occupant.is_some_and(|p| {
+                p.missing || (p.live.is_some() && self.status[p.room].state == "waiting")
+            }),
         })
     }
 
