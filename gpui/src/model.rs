@@ -58,6 +58,7 @@ pub enum Overlay {
     Compact,
     Layouts,
     Shrink(usize),
+    ConfirmTrial(usize),
     #[cfg(test)]
     Place(usize),
     #[cfg(test)]
@@ -206,6 +207,21 @@ impl Wall {
     pub fn capacity(&self) -> usize {
         self.rectangles(self.preset).len()
     }
+    pub fn empty_hint(&self, visible: bool) -> Option<&'static str> {
+        if self.page != Page::Wall
+            || self.overlay.is_some()
+            || self.fullscreen
+            || self.slots.iter().any(Option::is_some)
+        {
+            return None;
+        }
+        Some(if visible {
+            "轻触空位添加房间，或从「关注」选主播"
+        } else {
+            "轻触唤回工具栏，再点空位添加房间"
+        })
+    }
+
     pub fn content_height(&self, h: f32, visible: bool) -> f32 {
         if visible && self.dock == Dock::Bar && !self.fullscreen {
             h - 91.
@@ -320,6 +336,12 @@ impl Wall {
             | Action::RetrySave
             | Action::Follow(_) => (),
             Action::Trial(test) => {
+                if self.slots.iter().any(Option::is_some)
+                    && self.overlay != Some(Overlay::ConfirmTrial(test))
+                {
+                    self.overlay = Some(Overlay::ConfirmTrial(test));
+                    return;
+                }
                 let count = test.min(2);
                 self.slots = [None; 16];
                 self.audio.reset_tracks();
@@ -467,6 +489,43 @@ impl Wall {
 mod tests {
     use super::*;
     use Action::*;
+
+    #[test]
+    fn empty_hint_is_shared_by_the_whole_wall_and_never_covers_playback() {
+        let mut w = Wall::default();
+        assert!(w.empty_hint(true).unwrap().contains("添加房间"));
+        assert!(w.empty_hint(false).unwrap().contains("唤回"));
+        w.act(Layouts);
+        assert!(w.empty_hint(false).is_none());
+        w.act(Dismiss);
+        w.act(Page(super::Page::Mine));
+        assert!(w.empty_hint(true).is_none());
+        w.act(Trial(1));
+        assert!(w.empty_hint(true).is_none());
+        w.act(Remove);
+        assert!(w.empty_hint(true).is_some());
+    }
+
+    #[test]
+    fn trial_never_displaces_existing_rooms_without_confirmation() {
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        w.act(Page(super::Page::Mine));
+        let before = w.encode().unwrap();
+        w.act(Trial(0));
+        assert_eq!(w.overlay, Some(Overlay::ConfirmTrial(0)));
+        assert_eq!(w.encode().unwrap(), before);
+        w.act(Back);
+        assert!(w.overlay.is_none());
+        assert_eq!(w.encode().unwrap(), before);
+        w.act(Trial(0));
+        w.act(Trial(3));
+        assert_eq!(w.encode().unwrap(), before);
+        w.act(Trial(3));
+        assert_eq!(w.page, super::Page::Wall);
+        assert_eq!(w.slots[0].unwrap().live, Some(7777));
+        assert!(w.overlay.is_none());
+    }
 
     #[test]
     fn compact_controls_are_scoped_to_the_selected_tile() {

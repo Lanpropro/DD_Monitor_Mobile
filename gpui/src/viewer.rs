@@ -679,14 +679,13 @@ impl Viewer {
                         .gap(px(10.))
                         .child(div().size(px(7.)).rounded_full().bg(rgb(BLUE)))
                         .child(label(
-                            format!(
-                                "{used} 路画面   ·   {}",
-                                if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
-                                    "直播墙"
-                                } else {
-                                    "演示"
-                                }
-                            ),
+                            if used == 0 {
+                                format!("{} 个空位", self.wall.capacity())
+                            } else if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
+                                format!("{used} 路画面   ·   直播墙")
+                            } else {
+                                format!("{used} 路画面   ·   演示")
+                            },
                             14.,
                             t.muted,
                         )),
@@ -1125,7 +1124,10 @@ impl Viewer {
         if self.wall.fullscreen {
             return self.tile(self.wall.selected.unwrap(), cells(0)[0], width, height, cx);
         }
-        let mut wall = div().size_full();
+        let hint = self.wall.empty_hint(self.visible);
+        let mut wall = div()
+            .size_full()
+            .when(hint.is_some(), |w| w.bg(rgb(0x24262a)));
         for (i, r) in self
             .wall
             .rectangles(self.wall.preset)
@@ -1151,6 +1153,32 @@ impl Viewer {
                 Action::Layouts,
                 cx,
             ));
+        }
+        if let Some(text) = hint {
+            let bottom = if self.visible {
+                if self.wall.dock == Dock::Drawer {
+                    150.
+                } else {
+                    74.
+                }
+            } else {
+                98.
+            };
+            if height > bottom + 40. {
+                wall = wall.child(
+                    at(0., height - bottom, width, 44.)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            label(text, 15., MUTED)
+                                .rounded(px(12.))
+                                .h(px(44.))
+                                .px(px(17.))
+                                .bg(rgb(0x25282c)),
+                        ),
+                );
+            }
         }
         wall
     }
@@ -1341,15 +1369,31 @@ impl Viewer {
                     ),
                 )
             }
-            Overlay::Shrink(preset) => {
-                let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
-                    .iter()
-                    .flatten()
-                    .map(|p| self.room_name(p))
-                    .collect::<Vec<_>>()
-                    .join("、");
-                let title = format!("布局缩小将关闭 {lost}");
-                let confirm = Action::Layout(preset);
+            Overlay::Shrink(_) | Overlay::ConfirmTrial(_) => {
+                let (title, confirm) = match overlay {
+                    Overlay::ConfirmTrial(test) => {
+                        let count = self.wall.slots.iter().flatten().count();
+                        let action = if test == 0 {
+                            "本地演示"
+                        } else {
+                            "匿名试播"
+                        };
+                        (
+                            format!("切换到{action}将替换当前 {count} 路画面"),
+                            Action::Trial(test),
+                        )
+                    }
+                    Overlay::Shrink(preset) => {
+                        let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
+                            .iter()
+                            .flatten()
+                            .map(|p| self.room_name(p))
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        (format!("布局缩小将关闭 {lost}"), Action::Layout(preset))
+                    }
+                    _ => unreachable!(),
+                };
                 let body = div()
                     .flex()
                     .gap(px(14.))
