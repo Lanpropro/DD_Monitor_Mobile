@@ -32,8 +32,25 @@ public final class AccountTest {
         check(!login.openApp((app,url)->{ check(url==null); return false; }));
         check(room.openApp((app,url)->{ check(url.equals(room.deepLink)); return true; }));
     }
+    private static void retainedAccount() throws Exception {
+        // An existing v1 account, without any new login or network access.
+        AccountBook saved=AccountBook.decode(new JSONObject(
+            "{\"version\":1,\"current\":701,\"primary\":701,\"users\":[{\"id\":701,\"name\":\"Existing\","
+           +"\"session\":\"old-session\",\"csrf\":\"old-form\",\"device\":\"\"}],\"rules\":[[55,701]]}"));
+        JSONObject[] disk={null};
+        AccountBook guest=saved.change(book->disk[0]=book.encode(),null,0,0,saved.primary);
+        check(guest.active()==null && guest.users.size()==1 && saved.active()!=null);
+        AccountBook reopened=AccountBook.decode(disk[0]);
+        check(reopened.active()==null && reopened.display().id==701 && reopened.preference(55)==701);
+        check(!reopened.view().toString().contains("old-"));
+        check(reopened.view().getString("current").isEmpty() && reopened.view().getInt("count")==1);
+        AccountBook resumed=reopened.change(book->disk[0]=book.encode(),reopened.find(701),0,701,reopened.primary);
+        check(resumed.active().id==701 && resumed.users.size()==1);
+        check(AccountBook.decode(disk[0]).active().session.equals("old-session"));
+    }
     public static void main(String[] args) throws Exception {
         externalDestinations();
+        retainedAccount();
         AccountBook.User a=new AccountBook.User(101,"Alice","fixture-A","form-A",""),
                          b=new AccountBook.User(102,"Bob","fixture-B","form-B","fixture-device");
         AccountBook.Storage store=book->check(AccountBook.decode(book.encode()).active().id==book.active().id);
@@ -91,6 +108,6 @@ public final class AccountTest {
         JSONObject users=new JSONObject("{\"12\":{\"uid\":12,\"room_id\":123,\"uname\":\"测试\"}}");
         JSONObject preview=BiliInteraction.preview(list,users,1,60);
         check(preview.getJSONArray("rooms").length()==1 && preview.getJSONArray("skipped").length()==1 && preview.getBoolean("next"));
-        System.out.println("U01 / D02 offline account, draft, no-retry form and import tests passed");
+        System.out.println("U01 / D02 external links, v1 account retention, draft, no-retry form and import tests passed");
     }
 }
