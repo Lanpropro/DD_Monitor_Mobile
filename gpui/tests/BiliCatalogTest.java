@@ -76,6 +76,13 @@ public final class BiliCatalogTest {
     }
 
     private static void thumbnails() throws Exception {
+        check(BiliCatalog.fitsThumbnail(470, 264, 480, 270), "rounded public preview");
+        check(BiliCatalog.fitsThumbnail(120, 120, 120, 120), "exact avatar");
+        check(BiliCatalog.fitsThumbnail(72, 72, 120, 120), "smaller avatar");
+        check(!BiliCatalog.fitsThumbnail(481, 270, 480, 270), "too wide");
+        check(!BiliCatalog.fitsThumbnail(470, 271, 480, 270), "too tall");
+        check(!BiliCatalog.fitsThumbnail(100, 110, 480, 270), "wrong aspect");
+        check(!BiliCatalog.fitsThumbnail(0, 0, 480, 270), "empty thumbnail");
         for (String url : new String[]{null, "", "file:///x", "https://i0.hdslb.com.evil.test/bfs/x.jpg",
                 "https://i0.hdslb.com/bfs/../x.png", "https://i0.hdslb.com/bfs/not-an-image",
                 "https://i0.hdslb.com@evil.test/bfs/x.jpg", "https://i0.hdslb.com:443/bfs/y.jpg"}) {
@@ -130,7 +137,7 @@ public final class BiliCatalogTest {
                 check(image.length > 2 && image[0] == -1 && image[1] == -40, "CDN thumbnail");
                 java.awt.image.BufferedImage jpeg = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(image));
                 boolean cover = key.equals("cover");
-                check(jpeg.getWidth() == (cover ? 480 : 120) && jpeg.getHeight() == (cover ? 270 : 120),
+                check(BiliCatalog.fitsThumbnail(jpeg.getWidth(), jpeg.getHeight(), cover ? 480 : 120, cover ? 270 : 120),
                     "CDN thumbnail dimensions");
                 System.out.println("pass " + key + " " + jpeg.getWidth() + "x" + jpeg.getHeight());
             }

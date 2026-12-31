@@ -205,20 +205,30 @@ final class BiliCatalog {
         });
     }
 
+    // Small source images can arrive a few pixels short. Accept only bounded
+    // thumbnails within one pixel of the requested crop's aspect ratio.
+    static boolean fitsThumbnail(int width, int height, int w, int h) {
+        return width > 0 && height > 0 && width <= w && height <= h
+            && Math.abs(width * h - height * w) <= Math.max(w, h);
+    }
+
     private static byte[] decode(byte[] encoded, int w, int h) throws IOException {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(encoded, 0, encoded.length, bounds);
-        // The CDN already resized and cropped the image. Never decode an original that was
-        // returned instead, even if its compressed size was below the download limit.
-        if (bounds.outWidth != w || bounds.outHeight != h) throw new IOException("Invalid thumbnail size");
+        if (!fitsThumbnail(bounds.outWidth, bounds.outHeight, w, h)) throw new IOException("Invalid thumbnail size");
         bounds.inJustDecodeBounds = false;
         Bitmap bitmap = BitmapFactory.decodeByteArray(encoded, 0, encoded.length, bounds);
         if (bitmap == null) throw new IOException("Invalid image");
         try {
-            int[] pixels = new int[w * h];
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
-            return bgra(pixels);
+            Bitmap scaled = Bitmap.createScaledBitmap(bitmap, w, h, true);
+            try {
+                int[] pixels = new int[w * h];
+                scaled.getPixels(pixels, 0, w, 0, 0, w, h);
+                return bgra(pixels);
+            } finally {
+                if (scaled != bitmap) scaled.recycle();
+            }
         } finally {
             bitmap.recycle();
         }
