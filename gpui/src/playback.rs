@@ -23,6 +23,46 @@ impl Status {
             .find(|q| q.0 == self.current)
             .map_or("画质", |q| q.1.as_str())
     }
+    // Leave automatic retry and network recovery to the Android session.
+    pub fn manual_retry(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "error" | "decoder" | "denied" | "unavailable"
+        )
+    }
+    pub fn compact_controls(&self, width: f32, height: f32) -> bool {
+        // Two 48 dp rows, plus a readable centre and space for the wait action.
+        width < 280. || height < if self.state == "waiting" { 190. } else { 146. }
+    }
+
+    pub fn quality_note(&self, requested: usize) -> String {
+        if self.current == 0 || self.choices.is_empty() {
+            return match self.state.as_str() {
+                "waiting" => "开播后可选择画质",
+                "offline" => "联网后可选择画质",
+                "error" | "decoder" | "denied" | "unavailable" => "刷新画面后再查看可用画质",
+                _ => "正在获取可用画质",
+            }
+            .to_owned();
+        }
+        if requested == self.current {
+            return format!("当前播放 · {}", self.label());
+        }
+        let target = self
+            .choices
+            .iter()
+            .find(|(v, _)| *v == requested)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| {
+                crate::monitor::Play {
+                    quality: Some(requested),
+                    ..Default::default()
+                }
+                .value(crate::monitor::Field::Quality, false)
+            });
+        format!("请求 {target}  ·  实际 {}", self.label())
+    }
+
     // Only one centred message fits in a tile. Recovery waits for explicit play.
     pub fn tile_hint(&self, paused: bool) -> &str {
         if paused {
@@ -38,10 +78,10 @@ impl Status {
             "loading" => "视频加载中",
             "offline" => "网络已断开 · 联网后继续",
             "retry" => "连接中断 · 正在重连",
-            "denied" => "平台限制访问 · 请检查登录状态",
-            "unavailable" => "暂无可用画质 · 请稍后刷新",
-            "decoder" => "解码失败 · 请降低画质或减少路数",
-            "error" => "连接失败 · 点刷新重试",
+            "denied" => "平台暂时限制访问",
+            "unavailable" => "暂无可用的直播源",
+            "decoder" => "解码失败，试试降低画质或减少路数",
+            "error" => "连接失败",
             _ => "正在获取直播源",
         }
     }
@@ -139,6 +179,53 @@ impl Wall {
 mod tests {
     use super::*;
     use crate::model::Action::*;
+    #[test]
+    fn small_tiles_retain_waiting_room_controls_in_the_compact_menu() {
+        let mut s = Status::default();
+        assert!(s.compact_controls(260., 290.));
+        assert!(s.compact_controls(500., 110.));
+        assert!(!s.compact_controls(320., 154.));
+        s.state = "waiting".into();
+        assert!(s.compact_controls(320., 154.));
+        assert!(!s.compact_controls(390., 192.));
+    }
+
+    #[test]
+    fn retry_and_quality_feedback_are_specific_to_this_stream() {
+        let mut s = Status::default();
+        for state in [
+            "checking", "loading", "retry", "offline", "waiting", "frame",
+        ] {
+            s.state = state.into();
+            assert!(!s.manual_retry());
+        }
+        for state in ["error", "decoder", "denied", "unavailable"] {
+            s.state = state.into();
+            assert!(s.manual_retry());
+            assert!(!s.hint().contains("登录"));
+            assert!(s.tile_hint(true).is_empty());
+        }
+        s.state = "waiting".into();
+        assert!(s.quality_note(250).contains("开播"));
+        let mut wall = Wall::default();
+        wall.act(Trial(2));
+        let first = wall.slots[0].unwrap();
+        assert!(wall.receive(
+            999,
+            first.refreshes,
+            r#"{"state":"frame","current":150,"qualities":{"150":"高清","400":"蓝光"}}"#
+        ));
+        let actual = &wall.status[first.room];
+        assert_eq!(actual.label(), "高清");
+        assert_eq!(actual.quality_note(250), "请求 超清  ·  实际 高清");
+        assert_eq!(actual.quality_note(150), "当前播放 · 高清");
+        assert_eq!(actual.choices.len(), 2);
+        let untouched = wall.outputs(800., 500., 1., true)[1].clone();
+        wall.act(Refresh);
+        assert!(!wall.receive(999, first.refreshes, r#"{"state":"error"}"#));
+        assert_eq!(wall.outputs(800., 500., 1., true)[1], untouched);
+        assert_eq!(wall.status[first.room].current, 0);
+    }
     #[test]
     fn a_manual_pause_does_not_overlap_a_pending_reconnect() {
         let mut status = Status {

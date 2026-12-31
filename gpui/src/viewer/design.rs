@@ -1,5 +1,4 @@
 use super::*;
-pub(super) const BG: u32 = 0x222428;
 pub(super) const PAGE_BG: u32 = 0x33373b;
 pub(super) const CARD: u32 = 0x3c4044;
 pub(super) const PANEL: u32 = 0x303237;

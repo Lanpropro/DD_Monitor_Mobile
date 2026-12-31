@@ -64,6 +64,7 @@ mod gestures;
 mod mine;
 mod mixer;
 mod monitor_page;
+mod player_controls;
 mod transfer_panel;
 use crate::profile::Edit;
 use crate::{audio::AudioAction, gestures::GestureAction, grid::GridAction, snapshot};
@@ -826,138 +827,23 @@ impl Viewer {
         )
     }
 
-    fn controls(&self, p: Preview, width: f32, top: f32, bottom: f32, cx: &Context<Self>) -> Div {
-        let button = |name: &str, action| {
-            tap(
-                div()
-                    .size(px(44.))
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(surface().size(px(36.)).child(icon(name, 20., WHITE)))
-                    .child(self.gesture_guard(action, cx))
-                    .flex_shrink_0(),
-                action,
-                cx,
-            )
-        };
-        let row = || {
-            div()
-                .absolute()
-                .left(px(9.))
-                .right(px(9.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-        };
-        let title = surface()
-            .h(px(34.))
-            .px(px(10.))
-            .gap(px(7.))
-            .bg(rgba(0x0d111796))
-            .child(div().rounded_full().size(px(6.)).bg(rgb(0xfb7299)))
-            .child(label(
-                if p.live.is_some() { "B 站" } else { "本地" },
-                12.,
-                WHITE,
-            ));
-        let room = surface()
-            .h(px(34.))
-            .px(px(10.))
-            .bg(rgba(0x0d111796))
-            .max_w(px(
-                (width - if width >= 406. { 276. } else { 210. }).max(70.)
-            ))
-            .overflow_hidden()
-            .justify_start()
-            .child(
-                follows::clipped(self.room_name(&p), 14., WHITE)
-                    .min_w_0()
-                    .font_weight(FontWeight::SEMIBOLD),
-            );
-        let quality = surface().w(px(66.)).h(px(34.)).child(
-            label(
-                if p.live.is_some() {
-                    self.wall.status[p.room].label().to_owned()
-                } else {
-                    QUALITY[p.quality].to_owned()
-                },
-                14.,
-                WHITE,
-            )
-            .font_weight(FontWeight::BOLD),
-        );
-        let upper = row()
-            .top(px(top + 5.))
-            .child(self.gesture_guard(Action::Stay, cx))
-            .when(width >= 406., |e| e.child(title))
-            .when(width >= 306., |e| {
-                if let Some(id) = p.live {
-                    let action = Action::Follow(F::OnWall(crate::placement::canonical(id)));
-                    e.child(tap(
-                        div()
-                            .h(px(44.))
-                            .flex()
-                            .items_center()
-                            .child(room)
-                            .child(self.gesture_guard(action, cx)),
-                        action,
-                        cx,
-                    ))
-                } else {
-                    e.child(room)
-                }
-            })
-            .child(div().flex_1())
-            .child(tap(
-                div()
-                    .h(px(44.))
-                    .flex()
-                    .items_center()
-                    .child(quality)
-                    .child(self.gesture_guard(Action::QualityMenu, cx)),
-                Action::QualityMenu,
-                cx,
-            ))
-            .child(button("refresh", Action::Refresh))
-            .child(button("close", Action::Remove));
-        let comments = surface()
-            .size(px(44.))
-            .child(label("弹", 18., if p.comments { BLUE } else { WHITE }))
-            .child(self.gesture_guard(Action::Comments, cx));
-        let lower = row()
-            .bottom(px(bottom))
-            .child(self.gesture_guard(Action::Stay, cx))
-            .child(button(
-                if p.paused { "play" } else { "pause" },
-                Action::Pause,
-            ))
-            .child(button(
-                if self.wall.audible(self.wall.selected.unwrap()) {
-                    "sound"
-                } else {
-                    "mute"
-                },
-                Action::Sound,
-            ))
-            .child(div().flex_1())
-            .child(tap(comments, Action::Comments, cx))
-            .child(button(
-                if self.wall.fullscreen {
-                    "shrink"
-                } else {
-                    "expand"
-                },
-                Action::Fullscreen,
-            ));
-        div().absolute().size_full().child(upper).child(lower)
-    }
-
     fn tile(&self, i: usize, r: Rect, w: f32, h: f32, cx: &Context<Self>) -> Div {
         let top = self.wall.tile_top_inset(r.y == 0., self.visible);
         let focus = self.wall.selected == Some(i);
         let target = self.drag.is_some_and(|(_, target)| target == Some(i));
         let controls = self.visible && focus && self.drag.is_none() && !self.wall.drawer_open();
+        let width = r.w * w - 6.;
+        let bottom = if !self.visible
+            || r.y + r.h < 0.99
+            || self.wall.dock == Dock::Bar && !self.wall.fullscreen
+        {
+            6.
+        } else if self.wall.fullscreen || (self.wall.dock == Dock::Tabs && r.x > 0.) {
+            33.
+        } else {
+            94.
+        };
+        let available = r.h * h - 6. - top - bottom;
         let mut tile = at(r.x * w + 3., r.y * h + 3., r.w * w - 6., r.h * h - 6.)
             .rounded(px(8.))
             .overflow_hidden()
@@ -1023,18 +909,9 @@ impl Viewer {
                         );
                     }
                 }
-                let hint = self.wall.status[p.room].tile_hint(p.paused);
-                if !hint.is_empty() {
-                    tile = tile.child(
-                        div()
-                            .absolute()
-                            .size_full()
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .bg(rgb(0x101114))
-                            .child(label(hint, 16., MUTED)),
-                    );
+                if !self.wall.status[p.room].tile_hint(p.paused).is_empty() {
+                    tile = tile
+                        .child(self.playback_message(i, p, width, available, top, controls, cx));
                 }
             }
             #[cfg(feature = "developer-tools")]
@@ -1052,12 +929,19 @@ impl Viewer {
                         .object_fit(ObjectFit::Cover),
                 );
             }
-            if let Some(id) = p.live.filter(|_| p.comments && controls && !p.paused) {
+            if let Some(id) = p.live.filter(|_| {
+                p.comments
+                    && controls
+                    && !p.paused
+                    && width >= 260.
+                    && available >= 180.
+                    && self.wall.status[p.room].state == "frame"
+            }) {
                 tile = tile.child(
                     label(format!("弹幕 · {}", self.chat.status(id)), 12., WHITE)
                         .absolute()
                         .right(px(14.))
-                        .bottom(px(if self.wall.fullscreen { 90. } else { 138. }))
+                        .bottom(px(bottom + 58.))
                         .rounded(px(6.))
                         .bg(rgba(0x191d23b8))
                         .px(px(8.))
@@ -1098,23 +982,15 @@ impl Viewer {
                 );
             }
             if controls && !p.missing {
-                let bottom =
-                    if r.y + r.h < 0.99 || self.wall.dock == Dock::Bar && !self.wall.fullscreen {
-                        6.
-                    } else if self.wall.fullscreen || (self.wall.dock == Dock::Tabs && r.x > 0.) {
-                        33.
-                    } else {
-                        94.
-                    };
                 // Keep hit targets usable even at the minimum grid spacing.
-                if r.w * w - 6. < 218. || r.h * h - 6. - top - bottom < 108. {
+                if self.wall.status[p.room].compact_controls(width, available) {
                     let compact = tap(
                         surface()
                             .absolute()
                             .right(px(4.))
                             .top(px(top + 4.))
                             .w(px(54.))
-                            .h(px(44.))
+                            .h(px(48.))
                             .bg(rgba(0x101114d9))
                             .child(label("•••", 18., WHITE))
                             .child(self.gesture_guard(Action::Compact, cx)),
@@ -1123,23 +999,7 @@ impl Viewer {
                     );
                     tile = tile.child(compact);
                 } else {
-                    tile = tile.child(self.controls(p, r.w * w - 6., top, bottom, cx));
-                }
-                if p.live.is_some() && self.wall.status[p.room].state == "waiting" {
-                    let replace = Action::Follow(F::InPlace(i));
-                    tile = tile.child(tap(
-                        surface()
-                            .absolute()
-                            .left(px((r.w * w / 2. - 58.).max(0.)))
-                            .top(px((r.h * h / 2. + 12.).min((r.h * h - 54.).max(0.))))
-                            .w(px(110.))
-                            .h(px(46.))
-                            .bg(rgb(0x007ba8))
-                            .child(label("替换主播", 15., WHITE))
-                            .child(self.gesture_guard(replace, cx)),
-                        replace,
-                        cx,
-                    ));
+                    tile = tile.child(self.controls(p, width, top, bottom, cx));
                 }
                 #[cfg(feature = "developer-tools")]
                 if p.live.is_none() && p.refreshes > 0 {
@@ -1256,25 +1116,42 @@ impl Viewer {
         place: bool,
         cx: &Context<Self>,
     ) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
         let mut grid = div().relative().w(px(width)).h(px(height));
         for (i, r) in self.wall.rectangles(preset).into_iter().enumerate() {
             let mut box_ = at(
                 r.x * width + 2.,
                 r.y * height + 2.,
-                r.w * width - 4.,
-                r.h * height - 4.,
+                (r.w * width - 4.).max(1.),
+                (r.h * height - 4.).max(1.),
             )
             .rounded(px(4.))
             .overflow_hidden()
             .bg(rgb(if place {
-                BG
+                if self.wall.slots[i].is_some() {
+                    t.selected
+                } else {
+                    t.card
+                }
             } else if self.wall.preset == preset {
-                BLUE
+                if self.wall.profile.prefs.light {
+                    t.accent
+                } else {
+                    BLUE
+                }
             } else {
                 0x868b94
             }))
             .border_1()
-            .border_color(rgba(0xffffff60))
+            .border_color(if place {
+                rgb(if self.wall.slots[i].is_some() {
+                    t.accent
+                } else {
+                    t.line
+                })
+            } else {
+                rgba(0xffffff60)
+            })
             .flex()
             .items_center()
             .justify_center();
@@ -1291,13 +1168,21 @@ impl Viewer {
                             )
                         });
                     }
-                    box_ = box_.child(surface().px(px(10.)).h(px(32.)).child(label(
-                        self.room_name(&p),
-                        14.,
-                        WHITE,
-                    )));
+                    box_ = box_.child(
+                        follows::clipped(
+                            self.room_name(&p),
+                            14.,
+                            if p.live.is_none() && !p.missing {
+                                WHITE
+                            } else {
+                                t.text
+                            },
+                        )
+                        .max_w(px((r.w * width - 16.).max(1.)))
+                        .font_weight(FontWeight::SEMIBOLD),
+                    );
                 } else {
-                    box_ = box_.child(label("空位", 15., MUTED));
+                    box_ = box_.child(label("空位", 14., t.muted));
                 }
                 box_ = tap(box_, Action::Place(i), cx);
             }
@@ -1307,34 +1192,37 @@ impl Viewer {
     }
 
     fn confirm_change(&self, confirm: Action, cx: &Context<Self>) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
         div()
             .flex()
             .gap(px(14.))
             .child(tap(
                 surface()
                     .w(px(156.))
-                    .h(px(46.))
-                    .child(label("取消", 16., WHITE)),
+                    .h(px(48.))
+                    .bg(rgb(t.card))
+                    .child(label("取消", 16., t.text)),
                 Action::Dismiss,
                 cx,
             ))
             .child(tap(
                 surface()
                     .w(px(156.))
-                    .h(px(46.))
-                    .bg(rgb(BLUE))
+                    .h(px(48.))
+                    .bg(rgb(0x007ba8))
                     .child(label("确认", 16., WHITE)),
                 confirm,
                 cx,
             ))
     }
     fn dialog(&self, overlay: Overlay, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
         let (title, body) = match overlay {
             Overlay::Combinations => return self.combo_dialog(width, height, cx),
             Overlay::Follow => return self.follow_panel(width, height, cx),
             Overlay::Layouts => {
                 let cw = ((width - 110.) / 4.).min(216.);
-                let ch = ((height - 180.) / 3.).min(138.);
+                let ch = ((height - 230.) / 3.).clamp(88., 138.);
                 let count = self.wall.layouts.len();
                 let bw = cw * 4. + 36.;
                 let mut cards = div()
@@ -1350,27 +1238,35 @@ impl Viewer {
                         cw,
                         ch,
                     )
-                    .bg(rgb(if selected { 0x233e4a } else { PANEL }))
+                    .bg(rgb(if selected { t.selected } else { t.card }))
                     .border_1()
-                    .border_color(rgb(if selected { BLUE } else { 0x45484f }))
+                    .border_color(rgb(if selected { BLUE } else { t.line }))
                     .rounded(px(12.))
                     .flex()
                     .flex_col()
                     .gap(px(7.))
                     .items_center()
                     .justify_center()
-                    .child(self.miniature(i, 128., (ch - 44.).min(72.), false, cx))
-                    .child(label(title, 15., WHITE));
+                    .child(self.miniature(i, 128f32.min(cw - 16.), (ch - 44.).min(72.), false, cx))
+                    .child(
+                        follows::clipped(
+                            title,
+                            if cw < 166. { 13. } else { 15. },
+                            if selected { t.accent } else { t.text },
+                        )
+                        .max_w(px(cw - 12.))
+                        .when(selected, |e| e.font_weight(FontWeight::SEMIBOLD)),
+                    );
                     cards = cards.child(tap(card, Action::Layout(i), cx));
                 }
                 let edit = tap(
                     surface()
                         .w(px(214.))
-                        .h(px(46.))
-                        .bg(rgb(PANEL))
+                        .h(px(48.))
+                        .bg(rgb(t.card))
                         .gap(px(8.))
-                        .child(icon("layout", 18., BLUE))
-                        .child(label("编辑当前布局 / 新建", 15., WHITE)),
+                        .child(icon("layout", 18., t.accent))
+                        .child(label("编辑当前布局 / 新建", 15., t.text)),
                     Action::Grid(GridAction::Open),
                     cx,
                 );
@@ -1382,7 +1278,7 @@ impl Viewer {
                         div()
                             .id("layout-catalog")
                             .w(px(bw))
-                            .h(px((ch + 12.) * 3.))
+                            .h(px(((ch + 12.) * 3.).min((height - 194.).max(96.))))
                             .overflow_y_scroll()
                             .child(cards),
                     )
@@ -1394,24 +1290,28 @@ impl Viewer {
                             .items_center()
                             .child(edit)
                             .child(tap(
-                                surface().w(px(136.)).h(px(46.)).bg(rgb(PANEL)).child(label(
-                                    "直播间组合",
-                                    15.,
-                                    WHITE,
-                                )),
+                                surface()
+                                    .w(px(136.))
+                                    .h(px(48.))
+                                    .bg(rgb(t.card))
+                                    .child(label("直播间组合", 15., t.text)),
                                 Action::Combination(crate::combinations::Edit::Browse),
                                 cx,
                             ))
                             .child(tap(
-                                surface().w(px(156.)).h(px(46.)).bg(rgb(PANEL)).child(label(
-                                    if self.wall.layouts.locked(self.wall.preset) {
-                                        "解锁分隔比例"
-                                    } else {
-                                        "锁定分隔比例"
-                                    },
-                                    15.,
-                                    WHITE,
-                                )),
+                                surface()
+                                    .w(px(156.))
+                                    .h(px(48.))
+                                    .bg(rgb(t.card))
+                                    .child(label(
+                                        if self.wall.layouts.locked(self.wall.preset) {
+                                            "解锁分隔比例"
+                                        } else {
+                                            "锁定分隔比例"
+                                        },
+                                        15.,
+                                        t.text,
+                                    )),
                                 Action::Lock,
                                 cx,
                             )),
@@ -1436,11 +1336,11 @@ impl Viewer {
                                 .w_full()
                                 .h(px(48.))
                                 .flex_shrink_0()
-                                .bg(rgb(PANEL))
+                                .bg(rgb(t.card))
                                 .child(label(
                                     format!("{}  ·  关闭并取消恢复", self.room_name(p)),
                                     15.,
-                                    WHITE,
+                                    t.text,
                                 )),
                             Action::Forget(i),
                             cx,
@@ -1484,124 +1384,12 @@ impl Viewer {
                 )
             }
 
-            Overlay::Compact => {
-                let i = self.wall.selected.unwrap();
-                let room = self.wall.slots[i].unwrap();
-                let q = if room.live.is_some() {
-                    self.wall.status[room.room].label()
-                } else {
-                    QUALITY[room.quality]
-                };
-                let mut list = div().flex().flex_col().gap(px(6.));
-                for (name, action) in [
-                    (format!("画质  ·  {q}"), Action::QualityMenu),
-                    ("刷新".into(), Action::Refresh),
-                    (
-                        if room.paused { "播放" } else { "暂停" }.into(),
-                        Action::Pause,
-                    ),
-                    (
-                        if self.wall.audible(i) {
-                            "静音"
-                        } else {
-                            "开启声音"
-                        }
-                        .into(),
-                        Action::Sound,
-                    ),
-                    ("混音".into(), Action::Audio(AudioAction::Open)),
-                    (
-                        if room.comments {
-                            "关闭弹幕"
-                        } else {
-                            "开启弹幕"
-                        }
-                        .into(),
-                        Action::Comments,
-                    ),
-                    ("弹幕设置".into(), Action::Gesture(GestureAction::Comments)),
-                    ("全屏".into(), Action::Fullscreen),
-                    ("移除".into(), Action::Remove),
-                ] {
-                    list = list.child(tap(
-                        surface()
-                            .w(px(284.))
-                            .h(px(46.))
-                            .bg(rgb(PANEL))
-                            .child(label(name, 16., WHITE)),
-                        action,
-                        cx,
-                    ));
-                }
-                (self.room_name(&room), list)
-            }
-            Overlay::Quality => {
-                let p = self.wall.slots[self.wall.selected.unwrap()].unwrap();
-                let (q, choices) = if p.live.is_some() {
-                    let status = &self.wall.status[p.room];
-                    (status.current, status.choices.clone())
-                } else {
-                    (
-                        p.quality,
-                        QUALITY
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| (i, t.to_string()))
-                            .collect(),
-                    )
-                };
-                let mut body = div().flex().flex_col().gap(px(6.));
-                if p.live.is_some() {
-                    body = body.child(tap(
-                        surface()
-                            .rounded(px(8.))
-                            .w(px(256.))
-                            .h(px(48.))
-                            .bg(rgb(PANEL))
-                            .child(label(
-                                format!(
-                                    "{} · {}",
-                                    if p.automatic {
-                                        "自动"
-                                    } else {
-                                        "恢复自动"
-                                    },
-                                    self.wall.policy.mode_label()
-                                ),
-                                15.,
-                                if p.automatic { BLUE } else { WHITE },
-                            )),
-                        Action::AutoQuality,
-                        cx,
-                    ));
-                }
-                if choices.is_empty() {
-                    body = body.child(label("暂无可选档位", 15., MUTED));
-                }
-                for (i, title) in choices {
-                    let row = surface()
-                        .rounded(px(8.))
-                        .w(px(256.))
-                        .h(px(48.))
-                        .bg(rgb(PANEL))
-                        .gap(px(10.))
-                        .child(label(title, 16., WHITE))
-                        .when(i == q, |node| node.child(icon("check", 18., 0x48d0ff)));
-                    body = body.child(tap(row, Action::Quality(i), cx));
-                }
-                (
-                    if p.live.is_some() {
-                        "实际画质".to_string()
-                    } else {
-                        "画质".to_string()
-                    },
-                    body,
-                )
-            }
+            Overlay::Compact => self.compact_menu(height, t, cx),
+            Overlay::Quality => self.quality_menu(height, t, cx),
         };
         let head = div()
             .w_full()
-            .min_h(px(44.))
+            .min_h(px(48.))
             .flex()
             .items_center()
             .gap(px(18.))
@@ -1610,23 +1398,25 @@ impl Viewer {
                 div()
                     .max_w(px(width - 150.))
                     .text_size(px(19.))
+                    .text_color(rgb(t.text))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
             .child(tap(
                 surface()
-                    .size(px(40.))
+                    .size(px(48.))
+                    .bg(rgb(t.card))
                     .rounded_full()
-                    .child(icon("close", 18., WHITE)),
+                    .child(icon("close", 18., t.text)),
                 Action::Dismiss,
                 cx,
             ));
         let panel = div()
             .p(px(20.))
-            .rounded(px(20.))
-            .bg(rgb(BG))
+            .rounded(px(16.))
+            .bg(rgb(t.bg))
             .border_1()
-            .border_color(rgb(0x474b52))
+            .border_color(rgb(t.line))
             .flex()
             .flex_col()
             .gap(px(16.))
