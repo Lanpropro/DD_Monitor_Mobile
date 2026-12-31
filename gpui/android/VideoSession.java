@@ -41,9 +41,9 @@ final class VideoSession implements Player.Listener {
         if (!closed && active && waiting) start(room,quality);
     };
     private int x, y, width, height, cdn;
-    private int liveRecoveries;
+    private final LiveWindowRecovery recovery = new LiveWindowRecovery();
     private boolean waitingForStill, restoreStillWhenVisible;
-    private final Runnable clearRecoveryCount = () -> liveRecoveries = 0;
+    private final Runnable recoverLive = this::recoverLiveWindow;
     private float aspect = 16f / 9f;
 
     VideoSession(TabletActivity activity, FrameLayout parent, int id, int generation) {
@@ -232,6 +232,7 @@ final class VideoSession implements Player.Listener {
         if (player == null) return;
         if (resumed && source != null && !paused && !pagePause && player.isCurrentMediaItemLive()) player.seekToDefaultPosition();
         player.setPlayWhenReady(active && !paused && !pagePause);
+        recoverLiveWindow();
         trace("foreground="+active+" paused="+paused+" pagePause="+pagePause+" audioOnly="+audioOnly);
     }
 
@@ -254,12 +255,12 @@ final class VideoSession implements Player.Listener {
         emit("frame");
     }
     @Override public void onIsPlayingChanged(boolean playing) {
-        main.removeCallbacks(clearRecoveryCount);
-        if (playing) main.postDelayed(clearRecoveryCount,30000);
+        recovery.playingChanged(playing);
         trace("playing="+playing+" audio="+(player.getAudioFormat()!=null)+" volume="+player.getVolume());
     }
     @Override public void onPlaybackStateChanged(int state) {
         if (state==Player.STATE_ENDED && !closed) {
+            recovery.cancel();
             // Only an authoritative offline response may display the waiting state.
             source = null;
             cdn = 0;
@@ -269,27 +270,47 @@ final class VideoSession implements Player.Listener {
             if (active) main.postDelayed(checkRoom, 1000);
         }
     }
+    private void recoverLiveWindow() {
+        if (closed || source == null) return;
+        LiveWindowRecovery.Action action = recovery.take(SystemClock.elapsedRealtime(),active,paused,pagePause);
+        if (action == LiveWindowRecovery.Action.SEEK) {
+            trace("live recovery seek");
+            player.seekToDefaultPosition();
+            player.prepare();
+            activity.syncSound();
+        } else if (action == LiveWindowRecovery.Action.NEXT_CDN) {
+            trace("live recovery next CDN");
+            cdn++;
+            play();
+        }
+    }
+
     @Override public void onPlayerError(PlaybackException error) {
         if (closed || source == null) return;
         trace("media error="+error.getErrorCodeName());
-        if (error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && liveRecoveries++ < 2) {
-            main.postDelayed(() -> {
-                if (closed) return;
-                player.seekToDefaultPosition();
-                player.prepare();
-                activity.syncSound();
-            }, 300L * liveRecoveries);
-        } else if (++cdn < Math.min(source.urls.size(),3)) {
-            main.postDelayed(() -> { if (!closed) play(); }, 500L * cdn);
+        main.removeCallbacks(recoverLive);
+        int cdnCount = Math.min(source.urls.size(),3);
+        if (error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            long delay = recovery.schedule(SystemClock.elapsedRealtime(),cdn,cdnCount);
+            if (delay > 0) {
+                trace("live recovery delay="+delay);
+                main.postDelayed(recoverLive,delay);
+                return;
+            }
+        } else {
+            recovery.cancel();
+            if (++cdn < cdnCount) {
+                main.postDelayed(() -> { if (!closed) play(); }, 500L * cdn);
+                return;
+            }
         }
-        else {
-            emit("error");
-            activity.syncSound();
-        }
+        emit("error");
+        activity.syncSound();
     }
 
     void release() {
         closed = true;
+        recovery.cancel();
         if (lookup != null) lookup.cancel(true);
         main.removeCallbacksAndMessages(null);
         if (player != null) {
