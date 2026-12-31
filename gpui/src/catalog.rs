@@ -629,6 +629,43 @@ mod tests {
     }
 
     #[test]
+    fn reads_05_roster_and_preserves_membership_after_next_save() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("ddm-upgrade-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let path = dir.join(FILE);
+        // Use the 0.5 schema verbatim. Do not create this fixture with the current serializer.
+        let old = r#"{
+            "version":1,"groups":["默认分组","赛场"],"view":"List","columns":3,
+            "details":true,"group":{"Folder":1},"status":"Live","sort":"Frequency",
+            "platform":"bilibili","picker_live":true,"entries":[{
+                "room":{"platform":"bilibili","id":123,"alias":0,"uid":456,
+                        "name":"海岸","title":"日落","avatar":"","cover":"",
+                        "live":true,"started":1,"updated":2},
+                "folder":1,"pinned":true,"special":true,"note":"星空","visits":7
+            }]
+        }"#;
+        fs::write(&path, old)?;
+        let original = load(&dir)?;
+        assert_eq!(fs::read_to_string(&path)?, old);
+        save(&dir, &original)?;
+        let upgraded = load(&dir)?;
+        for c in [&original, &upgraded] {
+            assert_eq!(c.filtered("xingkong"), vec![0]);
+            assert_eq!(c.group, Group::Folder(1));
+            assert_eq!(c.groups[1], "赛场");
+            assert_eq!(c.view, View::List);
+            assert!(c.picker_live && c.details && c.columns == 3);
+            let e = &c.entries[0];
+            assert!(e.special && e.pinned && e.folder == 1 && e.visits == 7);
+            assert_eq!(e.rule, Default::default());
+            assert!(c.history.recent.is_empty() && c.sets.entries.is_empty());
+            assert!(c.unavailable.is_empty());
+        }
+        fs::remove_file(path)?;
+        fs::remove_dir(dir)
+    }
+
+    #[test]
     fn validates_and_recovers_only_committed_follows() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("ddm-catalog-{}", std::process::id()));
         fs::create_dir(&dir)?;

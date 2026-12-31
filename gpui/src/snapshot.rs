@@ -237,6 +237,9 @@ mod tests {
         let mut w = Wall::default();
         w.act(Trial(2));
         w.policy.mode = crate::policy::Mode::Data;
+        w.audio.tracks[0].volume = 20;
+        w.audio.tracks[1].muted = true;
+        w.slots[0].as_mut().unwrap().fit = crate::monitor::Fit::Cover;
         let mut old: serde_json::Value = serde_json::from_slice(&w.encode().unwrap()).unwrap();
         old.as_object_mut().unwrap().remove("policy");
         for p in old["slots"]
@@ -246,13 +249,18 @@ mod tests {
             .filter_map(serde_json::Value::as_object_mut)
         {
             p.remove("automatic");
+            p.remove("fit");
         }
         let migrated = Wall::decode(&serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!(migrated.policy, Default::default());
+        assert_eq!(migrated.audio, w.audio);
+        assert_eq!(migrated.slots[0].unwrap().fit, crate::monitor::Fit::Contain);
+        assert_eq!(migrated.outputs(1280., 800., 2., true).len(), 2);
         assert!(!migrated.slots[0].unwrap().automatic);
         assert_eq!(migrated.slots[0].unwrap().quality, 250);
         let restored = Wall::decode(&w.encode().unwrap()).unwrap();
         assert_eq!(restored.policy.mode, crate::policy::Mode::Data);
+        assert_eq!(restored.slots[0].unwrap().fit, crate::monitor::Fit::Cover);
         assert!(restored.slots[0].unwrap().automatic);
     }
 
