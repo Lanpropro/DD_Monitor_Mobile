@@ -3,17 +3,16 @@ use crate::{
     gestures::Bindings,
     grid::Layouts,
     model::{Preview, Wall, QUALITY, ROOMS},
+    placement::{canonical, valid_id},
     rotation::Rotation,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path, time::Instant};
 
 const FILE: &str = "wall-v1.json";
-// Trial aliases, canonical room ids and the two session slots used by the Android host.
-const TRIALS: [(usize, u64, usize); 3] = [(999, 23679394, 0), (55, 21144080, 1), (7777, 545068, 0)];
 #[derive(Serialize, Deserialize)]
 enum Room {
-    Bilibili(u64),
+    Bilibili(usize),
     Sample(usize),
 }
 #[derive(Serialize, Deserialize)]
@@ -44,9 +43,7 @@ impl Wall {
             p.map(|p| Entry {
                 room: match p.live {
                     None => Room::Sample(p.room),
-                    Some(id) => {
-                        Room::Bilibili(TRIALS.iter().find(|x| x.0 == id).map_or(0, |x| x.1))
-                    }
+                    Some(id) => Room::Bilibili(canonical(id)),
                 },
                 quality: p.quality,
                 comments: p.comments,
@@ -92,7 +89,6 @@ impl Wall {
             bindings: data.bindings,
             ..Default::default()
         };
-        let mut used = [false; 2];
         for (i, entry) in data.slots.into_iter().enumerate() {
             let Some(e) = entry else { continue };
             let mut p = match e.room {
@@ -100,16 +96,14 @@ impl Wall {
                     Preview::new(room)
                 }
                 Room::Bilibili(id) if (1..=100000).contains(&e.quality) => {
-                    let &(alias, _, r) = TRIALS.iter().find(|x| x.1 == id).ok_or_else(invalid)?;
-                    if used[r] {
+                    if !valid_id(id) || id != canonical(id) || wall.room_slot(id).is_some() {
                         return Err(invalid());
                     }
-                    used[r] = true;
                     wall.generation += 1;
                     Preview {
-                        live: Some(alias),
+                        live: Some(id),
                         refreshes: wall.generation,
-                        ..Preview::new(r)
+                        ..Preview::new(i)
                     }
                 }
                 _ => return Err(invalid()),
@@ -193,6 +187,31 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[1]["volume"], 20);
         assert_eq!(out[1]["paused"], false);
+    }
+    #[test]
+    fn custom_grid_restores_sixteen_distinct_room_ids_without_reusing_status() {
+        use crate::grid::GridAction;
+        let mut w = Wall::default();
+        w.layouts.edit(w.preset, GridAction::New(4));
+        let grid = w.layouts.edit(w.preset, GridAction::Save).unwrap();
+        w.act(Layout(grid));
+        let ids: Vec<_> = (0..16).map(|i| i32::MAX as usize + i + 1).collect();
+        w.commit_plan(&w.plan(&ids)).unwrap();
+        w.swap(0, 15);
+        w.act(Quality(400));
+        let data = w.encode().unwrap();
+        let mut restored = Wall::decode(&data).unwrap();
+        assert_eq!(restored.encode().unwrap(), data);
+        for slot in 0..16 {
+            let preview = restored.slots[slot].unwrap();
+            let id = preview.live.unwrap();
+            assert_eq!(restored.room_slot(id), Some(slot));
+            assert_eq!(restored.status[preview.room].state, "");
+            assert!(restored.receive(id, preview.refreshes, r#"{"state":"frame"}"#));
+        }
+        assert_eq!(restored.slots[15].unwrap().live, Some(ids[0]));
+        assert_eq!(restored.slots[15].unwrap().quality, 400);
+        assert!(restored.status.iter().all(|s| s.state == "frame"));
     }
     #[test]
     fn invalid_snapshot_never_installs_partial_state() {

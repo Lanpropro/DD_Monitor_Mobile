@@ -3,6 +3,10 @@ mod artwork;
 #[cfg(any(test, target_os = "android"))]
 mod audio;
 #[cfg(any(test, target_os = "android"))]
+mod catalog;
+#[cfg(any(test, target_os = "android"))]
+mod following;
+#[cfg(any(test, target_os = "android"))]
 mod gestures;
 #[cfg(any(test, target_os = "android"))]
 mod grid;
@@ -10,6 +14,8 @@ mod grid;
 mod layout;
 #[cfg(any(test, target_os = "android"))]
 mod model;
+#[cfg(any(test, target_os = "android"))]
+mod placement;
 #[cfg(any(test, target_os = "android"))]
 mod playback;
 #[cfg(any(test, target_os = "android"))]

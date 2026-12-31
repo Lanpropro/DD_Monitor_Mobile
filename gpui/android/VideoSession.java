@@ -21,7 +21,8 @@ import org.json.JSONObject;
 import java.util.concurrent.Future;
 
 final class VideoSession implements Player.Listener {
-    final int id, generation;
+    final long id;
+    final int generation;
     private final TabletActivity activity;
     private final FrameLayout parent;
     private final FrameLayout clip;
@@ -46,7 +47,7 @@ final class VideoSession implements Player.Listener {
     private final Runnable recoverLive = this::recoverLiveWindow;
     private float aspect = 16f / 9f;
 
-    VideoSession(TabletActivity activity, FrameLayout parent, int id, int generation) {
+    VideoSession(TabletActivity activity, FrameLayout parent, long id, int generation) {
         this.id = id;
         this.generation = generation;
         this.activity = activity;

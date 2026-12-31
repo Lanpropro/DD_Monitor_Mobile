@@ -17,7 +17,7 @@ pub fn connect() -> async_channel::Receiver<Event> {
 pub extern "system" fn Java_io_github_lanpropro_ddmonitor_gpui_TabletActivity_signal(
     _env: *mut ::jni::sys::JNIEnv,
     _class: ::jni::sys::jclass,
-    id: i32,
+    id: i64,
     generation: i32,
     event: JString<'_>,
 ) {

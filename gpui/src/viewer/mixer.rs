@@ -142,7 +142,7 @@ impl Viewer {
                 .when(panel_width < 560., |r| r.flex_col().justify_center())
                 .child(
                     label(
-                        format!("{} · {}", i + 1, room.title()),
+                        format!("{} · {}", i + 1, self.room_name(&room)),
                         15.,
                         if selected { t.accent } else { t.text },
                     )

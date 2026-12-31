@@ -49,6 +49,11 @@ fn motion_enabled() -> bool {
 }
 
 mod design;
+mod follow_actions;
+mod follow_panel;
+mod follows;
+use crate::following::{FollowAction as F, Following, Panel as FollowPanel};
+use std::cell::{Cell, RefCell};
 mod editor;
 mod gestures;
 mod mine;
@@ -65,6 +70,12 @@ const PAGES: [(Page, &str, &str); 3] = [
 
 struct Viewer {
     wall: Wall,
+    follows: Following,
+    follow_press: Option<Task<()>>,
+    photos: RefCell<follow_actions::Photos>,
+    list: UniformListScrollHandle,
+    columns: Cell<usize>,
+    anchor: Cell<Option<usize>>,
     last_output: String,
     data_dir: Option<PathBuf>,
     art: [Arc<RenderImage>; 4],
@@ -108,6 +119,17 @@ impl Viewer {
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
                         } else if id == 0 {
+                            if generation != 0 {
+                                view.follow_event(generation, &data, cx);
+                                if view.wall.overlay == Some(Overlay::Follow) {
+                                    view.wake(cx)
+                                }
+                            } else if data == "foreground" {
+                                view.follows.foreground = true;
+                                view.refresh_next()
+                            } else if data == "background" {
+                                view.follows.foreground = false;
+                            }
                             if data == "cancel" {
                                 view.cancel_gesture();
                                 view.wake(cx);
@@ -123,6 +145,14 @@ impl Viewer {
                             }
                             cx.notify();
                         } else if view.wall.receive(id, generation, &data) {
+                            if let Some(slot) = view.wall.room_slot(id) {
+                                if let Some(p) = view.wall.slots[slot] {
+                                    if view.wall.status[p.room].state == "frame" {
+                                        view.watch_started(id);
+                                    }
+                                }
+                            }
+                            view.check_target();
                             cx.notify();
                         }
                     })
@@ -135,6 +165,12 @@ impl Viewer {
         .detach();
         let mut view = Self {
             last_output: String::new(),
+            follows: Following::new(data_dir.as_deref()),
+            follow_press: None,
+            list: UniformListScrollHandle::new(),
+            columns: Cell::new(1),
+            anchor: Cell::new(None),
+            photos: Default::default(),
             wall,
             data_dir,
             art: [
@@ -154,6 +190,25 @@ impl Viewer {
             warning: std::cell::Cell::new(warning),
             animate_switch: false,
         };
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(60))
+                .await;
+            if this
+                .update(cx, |view, cx| {
+                    if view.follows.foreground
+                        && (view.wall.page == Page::Follows || view.follows.target.is_some())
+                    {
+                        view.refresh_follows();
+                        cx.notify()
+                    }
+                })
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
         view.wake(cx);
         view
     }
@@ -190,6 +245,14 @@ impl Viewer {
         if self.wall.rotation.portrait != portrait && !self.wall.rotation.locked {
             self.cancel_gesture();
             self.wall.rotate(portrait, now);
+            if self.follows.target.is_some() {
+                self.follows.cancel_target();
+                self.follows.message = "布局已变化，请重新选择位置".into();
+                self.follows.panel = Some(FollowPanel::Error);
+                self.wall.overlay = Some(Overlay::Follow);
+            } else {
+                self.follows.cancel_input()
+            }
             log::info!(
                 "rotate portrait={portrait} layout={} pending={}",
                 self.wall.preset,
@@ -268,7 +331,12 @@ impl Viewer {
             if action == Action::RetrySave {
                 self.warning.set(None);
             }
-            self.wall.act(action);
+            if !self.route_follow(action) {
+                self.wall.act(action)
+            }
+            if previous != self.wall.page && self.wall.page == Page::Follows {
+                self.refresh_follows()
+            }
             if action == Action::Orientation {
                 Self::apply_orientation(&self.wall);
             }
@@ -458,7 +526,7 @@ impl Viewer {
                             format!(
                                 "{used} 路画面   ·   {}",
                                 if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
-                                    "试播"
+                                    "直播墙"
                                 } else {
                                     "演示"
                                 }
@@ -504,8 +572,37 @@ impl Viewer {
                         cx,
                     )),
             );
-        for i in 0..ROOMS.len() {
-            sheet = sheet.child(self.room_card(i, 16. + i as f32 * (cw + 12.), 54., cw, ch, cx));
+        let ids = self
+            .follows
+            .visible
+            .iter()
+            .copied()
+            .take(4)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            sheet = sheet.child(tap(
+                at(16., 54., width - 32., ch)
+                    .rounded(px(12.))
+                    .bg(rgb(PANEL))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(label("查看全部关注或添加主播 ›", 16., WHITE)),
+                Action::AllFollows,
+                cx,
+            ))
+        }
+        for (pos, i) in ids.into_iter().enumerate() {
+            sheet = sheet.child(at(16. + pos as f32 * (cw + 12.), 54., cw, ch).child(
+                self.follow_card(
+                    i,
+                    cw,
+                    ch,
+                    crate::catalog::View::Cover,
+                    Theme::new(false),
+                    cx,
+                ),
+            ));
         }
         tap(
             div()
@@ -519,55 +616,6 @@ impl Viewer {
             Action::Page(Page::Wall),
             cx,
         )
-    }
-
-    fn room_card(&self, i: usize, x: f32, y: f32, w: f32, h: f32, cx: &Context<Self>) -> Div {
-        let (name, desc) = ROOMS[i];
-        let cover = at(x, y, w, h)
-            .rounded(px(12.))
-            .overflow_hidden()
-            .child(
-                img(self.art[i].clone())
-                    .absolute()
-                    .size_full()
-                    .rounded(px(12.))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .rounded(px(12.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(rgba(0x07090d00), 0.37),
-                        linear_color_stop(rgba(0x07090df0), 1.),
-                    )),
-            )
-            .child(
-                at(10., 9., 58., 23.)
-                    .rounded(px(6.))
-                    .bg(rgba(0x07090dad))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(5.))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(0xfb7299)))
-                    .child(label("演示", 12., WHITE)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(10.))
-                    .left(px(12.))
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(2.))
-                    .child(label(name, 16., WHITE).font_weight(FontWeight::SEMIBOLD))
-                    .child(label(desc, 13., 0xd6dae0)),
-            );
-        tap(cover, Action::Room(i), cx)
     }
 
     fn controls(&self, p: Preview, width: f32, top: f32, bottom: f32, cx: &Context<Self>) -> Div {
@@ -601,7 +649,7 @@ impl Viewer {
             .bg(rgba(0x0d111796))
             .child(div().rounded_full().size(px(6.)).bg(rgb(0xfb7299)))
             .child(label(
-                if p.live.is_some() { "试播" } else { "演示" },
+                if p.live.is_some() { "B 站" } else { "演示" },
                 12.,
                 WHITE,
             ));
@@ -609,7 +657,11 @@ impl Viewer {
             .h(px(34.))
             .px(px(10.))
             .bg(rgba(0x0d111796))
-            .child(label(p.title(), 14., WHITE).font_weight(FontWeight::SEMIBOLD));
+            .max_w(px(
+                (width - if width >= 406. { 276. } else { 210. }).max(70.)
+            ))
+            .overflow_hidden()
+            .child(label(self.room_name(&p), 14., WHITE).font_weight(FontWeight::SEMIBOLD));
         let quality = surface().w(px(66.)).h(px(34.)).child(
             label(
                 if p.live.is_some() {
@@ -776,6 +828,22 @@ impl Viewer {
                 } else {
                     tile = tile.child(self.controls(p, r.w * w - 6., top, bottom, cx));
                 }
+                if p.live.is_some() && self.wall.status[p.room].state == "waiting" {
+                    let replace = Action::Follow(F::InPlace(i));
+                    tile = tile.child(tap(
+                        surface()
+                            .absolute()
+                            .left(px((r.w * w / 2. - 58.).max(0.)))
+                            .top(px((r.h * h / 2. + 12.).min((r.h * h - 54.).max(0.))))
+                            .w(px(110.))
+                            .h(px(46.))
+                            .bg(rgb(0x007ba8))
+                            .child(label("替换主播", 15., WHITE))
+                            .child(self.gesture_guard(replace, cx)),
+                        replace,
+                        cx,
+                    ));
+                }
                 if p.live.is_none() && p.refreshes > 0 {
                     tile = tile.child(
                         div()
@@ -838,44 +906,6 @@ impl Viewer {
         wall
     }
 
-    fn page(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
-        if self.wall.page == Page::Mine {
-            return self.mine(w, h, cx);
-        }
-        let t = Theme::new(self.wall.profile.prefs.light);
-        let title = PAGES.iter().find(|p| p.0 == self.wall.page).unwrap().1;
-        let tabs = self.wall.dock == Dock::Tabs;
-        let bottom = if tabs { 48. } else { 128. };
-        let width = (w - 88.).min((h - 82. - bottom) * 16. / 9.).min(1080.);
-        let x = (w - width) / 2.;
-        let mut page = div().size_full().bg(rgb(t.bg));
-        if !tabs {
-            page = page.child(
-                at(x, 22., width, 54.)
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(label(title, 20., t.text).font_weight(FontWeight::BOLD))
-                    .child(label("本地演示", 14., t.muted)),
-            );
-        }
-        if self.wall.page == Page::Follows {
-            let cw = (width - 18.) / 2.;
-            let ch = cw * 9. / 16.;
-            for i in 0..ROOMS.len() {
-                page = page.child(self.room_card(
-                    i,
-                    x + (i % 2) as f32 * (cw + 18.),
-                    82. + (i / 2) as f32 * (ch + 16.),
-                    cw,
-                    ch,
-                    cx,
-                ));
-            }
-        }
-        page
-    }
-
     fn miniature(
         &self,
         preset: usize,
@@ -918,7 +948,7 @@ impl Viewer {
                             )
                         })
                         .child(surface().px(px(10.)).h(px(32.)).child(label(
-                            p.title(),
+                            self.room_name(&p),
                             14.,
                             WHITE,
                         )));
@@ -934,6 +964,7 @@ impl Viewer {
 
     fn dialog(&self, overlay: Overlay, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let (title, body) = match overlay {
+            Overlay::Follow => return self.follow_panel(width, height, cx),
             Overlay::Layouts => {
                 let cw = ((width - 110.) / 4.).min(216.);
                 let ch = ((height - 180.) / 3.).min(138.);
@@ -1031,7 +1062,7 @@ impl Viewer {
                                 .flex_shrink_0()
                                 .bg(rgb(PANEL))
                                 .child(label(
-                                    format!("{}  ·  关闭并取消恢复", p.title()),
+                                    format!("{}  ·  关闭并取消恢复", self.room_name(p)),
                                     15.,
                                     WHITE,
                                 )),
@@ -1064,7 +1095,7 @@ impl Viewer {
                         format!(
                             "用{}替换{}？",
                             ROOMS[room].0,
-                            self.wall.slots[slot].unwrap().title()
+                            self.room_name(&self.wall.slots[slot].unwrap())
                         ),
                         Action::Replace,
                     ),
@@ -1072,7 +1103,7 @@ impl Viewer {
                         let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
                             .iter()
                             .flatten()
-                            .map(|p| p.title())
+                            .map(|p| self.room_name(p))
                             .collect::<Vec<_>>()
                             .join("、");
                         (format!("布局缩小将关闭 {lost}"), Action::Layout(preset))
@@ -1142,7 +1173,7 @@ impl Viewer {
                         cx,
                     ));
                 }
-                (room.title().to_owned(), list)
+                (self.room_name(&room), list)
             }
             Overlay::Quality => {
                 let p = self.wall.slots[self.wall.selected.unwrap()].unwrap();
@@ -1243,6 +1274,12 @@ impl Render for Viewer {
         if w > 0. && h > 0. {
             self.sync_orientation(h > w, cx);
         }
+        if let Some(i) = self.follows.scroll_to.take() {
+            self.anchor.set(Some(i))
+        }
+        self.follows
+            .visited
+            .retain(|id| self.wall.room_slot(*id).is_some());
         let outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
         let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"outputs":outputs}).to_string();
         if snapshot != self.last_output {

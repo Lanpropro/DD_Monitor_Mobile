@@ -49,6 +49,7 @@ pub enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Overlay {
+    Follow,
     Mixer,
     Editor,
     Gestures,
@@ -63,6 +64,7 @@ pub enum Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Follow(crate::following::FollowAction),
     Audio(AudioAction),
     Gesture(GestureAction),
     Grid(GridAction),
@@ -100,6 +102,7 @@ pub enum Action {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preview {
+    // Artwork index for samples, stable status index for live sessions.
     pub room: usize,
     pub live: Option<usize>,
     pub paused: bool,
@@ -126,15 +129,16 @@ impl Preview {
 impl Preview {
     pub fn title(&self) -> &'static str {
         match self.live {
-            Some(999) => "B 站 · 999",
-            Some(7777) => "B 站 · 7777",
-            Some(_) => "B 站 · 55",
+            Some(999 | 23679394) => "B 站 · 999",
+            Some(7777 | 545068) => "B 站 · 7777",
+            Some(55 | 21144080) => "B 站 · 55",
+            Some(_) => "B 站直播",
             None => ROOMS[self.room].0,
         }
     }
 }
 pub struct Wall {
-    pub status: [crate::playback::Status; 2],
+    pub status: [crate::playback::Status; 16],
     pub(crate) generation: usize,
     pub page: Page,
     pub profile: Profile,
@@ -286,7 +290,7 @@ impl Wall {
                     }
                 }
             }
-            Action::RetrySave => (),
+            Action::RetrySave | Action::Follow(_) => (),
             Action::Trial(test) => {
                 let count = test.min(2);
                 self.slots = [None; 16];

@@ -98,7 +98,11 @@ impl Viewer {
                     .flex()
                     .items_center()
                     .justify_around()
-                    .child(label("4 演示房间", 13., t.muted))
+                    .child(label(
+                        format!("{} 本地关注", self.follows.data.entries.len()),
+                        13.,
+                        t.muted,
+                    ))
                     .child(label("2 示例组合", 13., t.muted)),
             )
             .child(
@@ -450,7 +454,38 @@ impl Viewer {
                         .pb(px(16.))
                         .border_b_1()
                         .border_color(rgb(t.line));
-                    if m == 1 {
+                    if m == 2 {
+                        let mut entries = self
+                            .follows
+                            .data
+                            .entries
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, e)| e.visits > 0)
+                            .collect::<Vec<_>>();
+                        entries.sort_by_key(|(_, e)| std::cmp::Reverse(e.visits));
+                        for (i, e) in entries.iter().take(5) {
+                            let card = div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(7.))
+                                .items_center()
+                                .w(px((w / 5. - 14.).min(120.)))
+                                .child(self.avatar(&e.room, 56.))
+                                .child(
+                                    super::follows::clipped(e.room.name.clone(), 14., t.text)
+                                        .w_full(),
+                                );
+                            line = line.child(tap(card, Action::Follow(F::Pick(*i)), cx));
+                        }
+                        if entries.is_empty() {
+                            line = line.child(tap(
+                                label("还没有观看记录，前往关注 ›", 15., t.accent).h(px(50.)),
+                                Action::Page(Page::Follows),
+                                cx,
+                            ))
+                        }
+                    } else if m == 1 {
                         for (i, name) in [(6, "主画面 + 2 小"), (3, "四分")] {
                             line = line.child(tap(
                                 t.row()
@@ -465,28 +500,22 @@ impl Viewer {
                         }
                     } else {
                         let cw = (w - 32.) / 3.;
-                        for i in 0..if m == 0 { 3 } else { 4 } {
-                            let mut card = div().flex().flex_col().gap(px(7.)).items_center();
-                            if m == 0 {
-                                card = card.w(px(cw)).items_start().child(
+                        for (i, (name, _)) in ROOMS.iter().take(3).enumerate() {
+                            let card = div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(7.))
+                                .w(px(cw))
+                                .items_start()
+                                .child(
                                     img(self.art[i].clone())
                                         .w(px(cw))
                                         .h(px(cw * 9. / 16.))
                                         .object_fit(ObjectFit::Cover)
                                         .rounded(px(12.)),
-                                );
-                            } else {
-                                card = card.w(px((w / 4. - 14.).min(120.))).child(
-                                    img(self.art[i].clone())
-                                        .size(px(56.))
-                                        .object_fit(ObjectFit::Cover)
-                                        .rounded_full(),
-                                );
-                            }
-                            card = card.child(label(ROOMS[i].0, 15., t.text));
-                            if m == 0 {
-                                card = card.child(label("本地演示", 13., t.muted));
-                            }
+                                )
+                                .child(label(*name, 15., t.text))
+                                .child(label("本地演示", 13., t.muted));
                             line = line.child(tap(card, Action::Room(i), cx));
                         }
                     }
@@ -494,6 +523,27 @@ impl Viewer {
                 }
                 if !p.prefs.shown.contains(&true) {
                     body = body.child(note("点右上角的编辑，选择常用功能。"));
+                }
+            }
+            Section::Groups => {
+                body = body.child(row(
+                    "管理分组",
+                    "新建、查看、删除",
+                    Action::Follow(F::Open(FollowPanel::Groups)),
+                ));
+                for (i, name) in self.follows.data.groups.iter().enumerate() {
+                    let count = self
+                        .follows
+                        .data
+                        .entries
+                        .iter()
+                        .filter(|e| e.folder == i)
+                        .count();
+                    body = body.child(row(
+                        name,
+                        &format!("{count} 位主播"),
+                        Action::Follow(F::Group(crate::catalog::Group::Folder(i))),
+                    ))
                 }
             }
             Section::History => {

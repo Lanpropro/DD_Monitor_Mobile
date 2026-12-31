@@ -25,10 +25,10 @@ public final class TabletActivity extends NativeActivity {
     static { System.loadLibrary("ddmonitor_gpui"); }
     static final String TAG = "DDMVideo";
     final ExecutorService resolver = Executors.newFixedThreadPool(2);
-    private final HashMap<Integer, VideoSession> sessions = new HashMap<>();
+    private final HashMap<Long, VideoSession> sessions = new HashMap<>();
     private FrameLayout videos;
     private boolean active;
-    static native void signal(int id, int generation, String status);
+    static native void signal(long id, int generation, String status);
 
     private AudioManager audio;
     private AudioFocusRequest focus;
@@ -86,8 +86,27 @@ public final class TabletActivity extends NativeActivity {
         output();
     }
 
+    private BiliCatalog catalog;
+
     public void tabletCommand(String data) {
-        runOnUiThread(() -> TabletControls.apply(this, data));
+        runOnUiThread(() -> {
+            if (isDestroyed() || isFinishing()) return;
+            if (!data.startsWith("{")) {
+                TabletControls.apply(this, data);
+                return;
+            }
+            if (catalog == null) catalog = new BiliCatalog(this, (token, json) -> signal(0, token, json));
+            try {
+                JSONObject request = new JSONObject(data);
+                int token = request.getInt("token");
+                if (request.has("room")) catalog.resolve(token, request.getLong("room"));
+                else if (request.has("rooms")) catalog.refresh(token, request.getJSONArray("rooms"));
+                else if (request.has("url")) catalog.image(token, request.getString("url"), request.getBoolean("avatar"));
+                else TabletControls.prompt(this, token, request);
+            } catch (org.json.JSONException invalid) {
+                Log.w(TAG, "Invalid catalog request");
+            }
+        });
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -141,10 +160,10 @@ public final class TabletActivity extends NativeActivity {
                 JSONObject request = new JSONObject(snapshot);
                 handlesBack = request.getBoolean("back");
                 JSONArray items = request.getJSONArray("outputs");
-                HashMap<Integer,VideoSession> old = new HashMap<>(sessions);
+                HashMap<Long,VideoSession> old = new HashMap<>(sessions);
                 for(int i=0; i<items.length(); i++) {
                     JSONObject item = items.getJSONObject(i);
-                    int id = item.getInt("id");
+                    long id = item.getLong("id");
                     int generation = item.getInt("generation");
                     VideoSession session = old.remove(id);
                     if (session == null || session.generation != generation) {
@@ -169,6 +188,7 @@ public final class TabletActivity extends NativeActivity {
 
     @Override protected void onPause() {
         signal(0, 0, "cancel");
+        signal(0, 0, "background");
         active = false;
         for(VideoSession s:sessions.values()) s.foreground(false);
         syncSound();
@@ -182,6 +202,7 @@ public final class TabletActivity extends NativeActivity {
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged,filter,RECEIVER_NOT_EXPORTED);
         else registerReceiver(unplugged,filter);
         active = true;
+        signal(0, 0, "foreground");
         for(VideoSession s:sessions.values()) s.resumeOutput();
         syncSound();
     }
@@ -190,6 +211,7 @@ public final class TabletActivity extends NativeActivity {
         for(VideoSession s:sessions.values()) s.release();
         sessions.clear();
         abandon();
+        if (catalog != null) catalog.close();
         resolver.shutdownNow();
         if (videos != null) getWindowManager().removeViewImmediate(videos);
         super.onDestroy();

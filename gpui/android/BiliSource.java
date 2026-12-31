@@ -21,25 +21,38 @@ final class BiliSource {
     boolean hls;
     int current;
 
-    private static JSONObject request(String path) throws Exception {
-        HttpsURLConnection c = (HttpsURLConnection) new URL("https://api.live.bilibili.com" + path).openConnection();
+    static byte[] download(String address) throws IOException {
+        HttpsURLConnection c = (HttpsURLConnection) new URL(address).openConnection();
+        c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(10000);
         c.setReadTimeout(12000);
         c.setRequestProperty("User-Agent","Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         c.setRequestProperty("Referer","https://live.bilibili.com/");
-        try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                if (Thread.interrupted() || bytes.size() > 2097152) throw new IOException();
-                bytes.write(buf, 0, n);
+        try {
+            int code = c.getResponseCode();
+            if (code == 401 || code == 403) throw new SecurityException();
+            if (code != 200) throw new IOException("HTTP " + code);
+            try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (Thread.currentThread().isInterrupted() || bytes.size() + n > 2097152) throw new IOException();
+                    bytes.write(buf, 0, n);
+                }
+                return bytes.toByteArray();
             }
-            JSONObject response = new JSONObject(bytes.toString("UTF-8"));
-            if (response.getInt("code") != 0) throw new IOException("Live API");
-            return response.getJSONObject("data");
         } finally {
             c.disconnect();
         }
+    }
+
+    static JSONObject request(String path) throws Exception {
+        byte[] bytes = download("https://api.live.bilibili.com" + path);
+        JSONObject response = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+        int code = response.getInt("code");
+        if (code == -101 || code == -403) throw new SecurityException();
+        if (code != 0) throw new IOException("Live API");
+        return response.getJSONObject("data");
     }
 
     static BiliSource resolve(long room, int qn) throws Exception {

@@ -368,6 +368,9 @@ impl Viewer {
         let (w, h) = size(window);
         let (x, y) = xy(e.position);
         if e.phase == TouchPhase::Started {
+            if self.wall.page == Page::Follows || self.follows.panel == Some(FollowPanel::Picker) {
+                self.hold_follow_order(cx);
+            }
             let Some(target) = self.target_at(e.position, window) else {
                 return;
             };

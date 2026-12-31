@@ -1,0 +1,666 @@
+use super::*;
+use crate::catalog::{Group, Room, Status, View};
+use crate::following::{Input, Panel};
+use std::ops::Range;
+
+pub(super) fn button(
+    title: impl Into<SharedString>,
+    action: F,
+    active: bool,
+    t: Theme,
+    cx: &Context<Viewer>,
+) -> Div {
+    tap(
+        label(title, 14., if active { t.accent } else { t.text })
+            .px(px(14.))
+            .h(px(46.))
+            .rounded(px(9.))
+            .flex_shrink_0()
+            .bg(rgb(if active { t.selected } else { t.card })),
+        Action::Follow(action),
+        cx,
+    )
+}
+pub(super) fn clipped(text: impl Into<SharedString>, size: f32, color: u32) -> Div {
+    div()
+        .text_size(px(size))
+        .text_color(rgb(color))
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .child(text.into())
+}
+pub(super) fn identity(r: &Room) -> String {
+    format!(
+        "{} · {}",
+        if r.platform == "bilibili" {
+            "B 站"
+        } else {
+            r.platform.as_str()
+        },
+        r.id
+    )
+}
+pub(super) fn state(r: &Room) -> (&'static str, u32) {
+    match r.live {
+        Some(true) => ("直播中", 0xfb7299),
+        Some(false) => ("未开播", 0xaaaaaf),
+        None => ("状态未知", 0xffb766),
+    }
+}
+pub(super) fn elapsed(since: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let min = now.saturating_sub(since) / 60;
+    if since == 0 {
+        "未知".into()
+    } else if min == 0 {
+        "不到 1 分钟".into()
+    } else if min < 60 {
+        format!("{min} 分钟")
+    } else {
+        format!("{} 小时 {} 分", min / 60, min % 60)
+    }
+}
+impl Viewer {
+    pub(super) fn refilter(&mut self) {
+        self.follows.filter();
+        self.anchor.set(None);
+        self.list.scroll_to_item_strict(0, ScrollStrategy::Top)
+    }
+    pub(super) fn remember_anchor(&self) {
+        let handle = self.list.0.borrow();
+        if let Some(size) = handle.last_item_size {
+            let height = f32::from(size.item.height).max(1.);
+            let offset = -f32::from(handle.base_handle.offset().y);
+            let index = (offset.max(0.) / height).floor() as usize * self.columns.get();
+            self.anchor.set(self.follows.visible.get(index).copied());
+        }
+    }
+    pub(super) fn refresh_order(&mut self) {
+        self.remember_anchor();
+        let new = self.follows.data.filtered(&self.follows.query);
+        if self.follows.visible != new {
+            self.follows.visible = new
+        } else {
+            self.anchor.set(None)
+        }
+    }
+    pub(super) fn avatar(&self, r: &Room, side: f32) -> Div {
+        let face = self.photos.borrow_mut().get(&r.avatar, true);
+        let circle = div()
+            .size(px(side))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .rounded_full()
+            .bg(rgb(0x285368))
+            .flex()
+            .items_center()
+            .justify_center();
+        match face {
+            Some(image) => circle.child(
+                img(image)
+                    .size_full()
+                    .rounded_full()
+                    .object_fit(ObjectFit::Cover),
+            ),
+            None => circle.child(label(
+                r.name.chars().take(1).collect::<String>(),
+                side * 0.4,
+                WHITE,
+            )),
+        }
+    }
+    pub(super) fn follow_card(
+        &self,
+        i: usize,
+        w: f32,
+        h: f32,
+        view: View,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let f = &self.follows;
+        let e = &f.data.entries[i];
+        let r = &e.room;
+        let active = f.selected.iter().position(|v| *v == i);
+        let on_wall = (r.platform == crate::following::BILI)
+            .then(|| self.wall.room_slot(r.id))
+            .flatten();
+        let (status, dot) = state(r);
+        let title = format!(
+            "{}{}{}",
+            if e.special { "★ " } else { "" },
+            if e.pinned { "↑ " } else { "" },
+            r.name
+        );
+        let more = if e.note.is_empty() {
+            r.title.clone()
+        } else {
+            format!("{} · {}", e.note, r.title)
+        };
+        let side = if view == View::Avatar {
+            (h - 86.).clamp(40., 82.)
+        } else {
+            46.
+        };
+        let mut tag = if let Some(slot) = on_wall {
+            if slot >= self.wall.capacity() {
+                "暂存中".into()
+            } else {
+                format!("{} · {}格", status, slot + 1)
+            }
+        } else {
+            status.to_string()
+        };
+        if f.failed.contains(&r.id) {
+            tag = format!("上次 · {status}")
+        }
+        let badge = |fg: u32| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().size(px(7.)).rounded_full().bg(rgb(dot)))
+                .child(label(tag.clone(), 12., fg))
+        };
+        let mut card = div()
+            .relative()
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(12.))
+            .overflow_hidden()
+            .bg(rgb(t.card));
+        if view == View::Cover {
+            card = card.bg(rgb(0x1b2630));
+            let photo = self.photos.borrow_mut().get(&r.cover, false);
+            if let Some(photo) = photo {
+                card = card.child(
+                    img(photo)
+                        .absolute()
+                        .size_full()
+                        .rounded(px(12.))
+                        .object_fit(ObjectFit::Cover),
+                )
+            } else {
+                card = card.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(self.avatar(r, (h * 0.42).clamp(34., 90.))),
+                )
+            }
+            let mut bottom = div()
+                .absolute()
+                .bottom(px(10.))
+                .left(px(13.))
+                .right(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(3.));
+            bottom = bottom.child(clipped(title, 16., WHITE).font_weight(FontWeight::SEMIBOLD));
+            if f.data.details && h > 112. {
+                bottom = bottom.child(clipped(more, 13., 0xdddddf))
+            }
+            card = card
+                .child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .rounded(px(12.))
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(rgba(0x07090d00), 0.26),
+                            linear_color_stop(rgba(0x05070bf5), 1.),
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(10.))
+                        .top(px(10.))
+                        .px(px(9.))
+                        .h(px(26.))
+                        .rounded(px(7.))
+                        .bg(rgba(0x07090dc7))
+                        .flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(badge(WHITE))
+                        .child(label(
+                            if w >= 280. {
+                                identity(r)
+                            } else {
+                                "B 站".into()
+                            },
+                            12.,
+                            WHITE,
+                        )),
+                )
+                .child(bottom);
+        } else if view == View::Avatar {
+            card = card
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .child(self.avatar(r, side))
+                .child(clipped(title, 15., t.text).max_w(px(w - 12.)))
+                .child(badge(t.muted))
+                .child(label(
+                    if f.data.details {
+                        identity(r)
+                    } else {
+                        "B 站".into()
+                    },
+                    12.,
+                    t.muted,
+                ));
+        } else {
+            let mut words = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.))
+                .child(clipped(title, 15., t.text).font_weight(FontWeight::SEMIBOLD));
+            if f.data.details {
+                words = words.child(clipped(more, 13., t.muted))
+            }
+            let small = div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(badge(t.muted))
+                .child(label(identity(r), 12., t.muted));
+            let mut small = Some(small);
+            if view == View::Compact {
+                words = words.child(small.take().unwrap())
+            }
+            card = card
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .pl(px(12.))
+                .pr(px(52.))
+                .child(self.avatar(r, side))
+                .child(words);
+            if view == View::List {
+                card = card
+                    .child(clipped(f.data.groups[e.folder].clone(), 13., t.muted).max_w(px(120.)))
+                    .child(small.unwrap());
+            }
+        }
+        let action = if f.multi {
+            F::Pick(i)
+        } else {
+            F::Open(Panel::Details(i))
+        };
+        let mark = if f.multi {
+            active.map_or("○".into(), |n| (n + 1).to_string())
+        } else {
+            "•••".to_string()
+        };
+        let menu = tap(
+            div()
+                .absolute()
+                .right_0()
+                .top_0()
+                .size(px(46.))
+                .flex()
+                .justify_center()
+                .items_center()
+                .child(
+                    surface()
+                        .w(px(34.))
+                        .h(px(28.))
+                        .bg(if active.is_some() {
+                            rgba(0x00a1d6ff)
+                        } else {
+                            rgba(0x111723b8)
+                        })
+                        .child(label(mark, 14., WHITE)),
+                ),
+            Action::Follow(action),
+            cx,
+        );
+        let hold = cx.listener(move |v, e: &LongPressEvent, win, cx| {
+            if v.wall.page == Page::Follows
+                && v.wall.overlay.is_none()
+                && v.follows.target.is_none()
+                && e.phase == TouchPhase::Started
+            {
+                win.prevent_default();
+                cx.stop_propagation();
+                v.activate(Action::Follow(F::Hold(i)), cx);
+            }
+        });
+        let listener = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let clip = window.content_mask().bounds;
+                window.on_mouse_event(move |e: &LongPressEvent, phase, w, cx| {
+                    if phase.bubble()
+                        && bounds.contains(&e.start_position)
+                        && clip.contains(&e.start_position)
+                    {
+                        hold(e, w, cx)
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+        .top_0()
+        .left_0();
+        tap(
+            card.child(listener)
+                .when(f.target.is_none(), |c| c.child(menu))
+                .when(active.is_some(), |c| c.border_2().border_color(rgb(BLUE))),
+            Action::Follow(F::Pick(i)),
+            cx,
+        )
+    }
+
+    pub(super) fn page(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
+        if self.wall.page == Page::Mine {
+            return self.mine(w, h, cx);
+        }
+        let t = Theme::new(self.wall.profile.prefs.light);
+        let f = &self.follows;
+        let c = &f.data;
+        let top = if self.wall.dock == Dock::Tabs {
+            60.
+        } else {
+            16.
+        };
+        let bottom = if self.wall.dock == Dock::Tabs {
+            40.
+        } else {
+            102.
+        };
+        let wide = w >= 900.;
+        let pad = if wide { 32. } else { 16. };
+        let width = w - 2. * pad;
+        let mut header = at(pad, top, width, 50.)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(t.heading("我的关注"))
+            .child(label(format!("{}", c.entries.len()), 15., t.muted));
+        let search = if f.query.is_empty() {
+            "搜索主播、房号或拼音".into()
+        } else {
+            f.query.clone()
+        };
+        header = header
+            .child(tap(
+                div()
+                    .h(px(46.))
+                    .pl(px(15.))
+                    .pr(px(12.))
+                    .max_w(px(390.))
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .rounded(px(12.))
+                    .bg(rgb(t.rail))
+                    .child(icon("search", 18., t.muted))
+                    .child(clipped(
+                        search,
+                        14.,
+                        if f.query.is_empty() { t.muted } else { t.text },
+                    )),
+                Action::Follow(F::Prompt(Input::Search)),
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(tap(
+                surface()
+                    .size(px(46.))
+                    .bg(rgb(t.card))
+                    .child(icon("refresh", 19., t.text)),
+                Action::Follow(F::Refresh),
+                cx,
+            ));
+        if let Some(target) = f.target {
+            header = header.child(button(
+                format!("第 {} 格 · 取消选人", target.slot + 1),
+                F::CancelTarget,
+                true,
+                t,
+                cx,
+            ))
+        } else if f.multi {
+            header = header.child(button("退出多选", F::Clear, true, t, cx))
+        } else {
+            header = header
+                .child(button("多选", F::Manage, false, t, cx))
+                .child(tap(
+                    label("＋ 添加关注", 15., 0xffffff)
+                        .h(px(46.))
+                        .px(px(17.))
+                        .rounded(px(10.))
+                        .bg(rgb(0x007fa9)),
+                    Action::Follow(F::Add),
+                    cx,
+                ))
+        }
+        let mut filters = at(pad, top + 60., width, 48.)
+            .flex()
+            .items_center()
+            .gap(px(8.));
+        let name = match c.group {
+            Group::All => "全部分组",
+            Group::Special => "特别关注",
+            Group::Frequent => "经常观看",
+            Group::Folder(i) => c.groups[i].as_str(),
+        };
+        filters = filters.child(button(
+            format!("{}  ⌄", name.chars().take(8).collect::<String>()),
+            F::Open(Panel::Groups),
+            c.group != Group::All,
+            t,
+            cx,
+        ));
+        let status = match c.status {
+            Status::All => "全部状态",
+            Status::Live => "直播中",
+            Status::Offline => "未开播",
+            Status::Unknown => "未知",
+        };
+        if wide {
+            for (s, title) in [
+                (Status::All, "全部"),
+                (Status::Live, "直播中"),
+                (Status::Offline, "未开播"),
+                (Status::Unknown, "未知"),
+            ] {
+                filters = filters.child(button(title, F::Status(s), s == c.status, t, cx))
+            }
+        }
+        filters = filters
+            .child(button(
+                if wide {
+                    "筛选与排序".to_string()
+                } else {
+                    format!("{status} · 筛选")
+                },
+                F::Open(Panel::Filters),
+                !c.platform.is_empty(),
+                t,
+                cx,
+            ))
+            .child(div().flex_1());
+        for (v, title) in [
+            (View::Cover, "大卡片"),
+            (View::Compact, "紧凑"),
+            (View::Avatar, "头像"),
+            (View::List, "列表"),
+        ] {
+            filters = filters.child(button(title, F::View(v), c.view == v, t, cx))
+        }
+        let warning = f.unreadable || f.unsaved || !f.failed.is_empty();
+        let mut info = at(pad, top + 113., width, 42.)
+            .flex()
+            .items_center()
+            .gap(px(12.));
+        let msg = if f.unreadable {
+            "无法读取本地关注，已保留原文件".into()
+        } else if f.unsaved {
+            "关注保存失败，请重试".into()
+        } else if !f.message.is_empty() {
+            f.message.clone()
+        } else if f.pending() != 0 {
+            format!("正在刷新 · 剩余 {} 位", f.pending())
+        } else if !f.failed.is_empty() {
+            format!("{} 位刷新失败，保留上次状态", f.failed.len())
+        } else if f.target.is_some() {
+            "点选主播直接放入目标格".into()
+        } else {
+            format!(
+                "显示 {} 位  ·  {} 位直播中",
+                f.visible.len(),
+                f.visible
+                    .iter()
+                    .filter(|&&i| c.entries[i].room.live == Some(true))
+                    .count()
+            )
+        };
+        info = info.child(label(msg, 13., if warning { 0xee9966 } else { t.muted }));
+        if warning {
+            info = info.child(button("重试", F::Retry, true, t, cx))
+        }
+        if !f.query.is_empty()
+            || c.status != Status::All
+            || c.group != Group::All
+            || !c.platform.is_empty()
+        {
+            info = info.child(tap(
+                label("清除筛选", 14., t.accent).h(px(44.)),
+                Action::Follow(F::Reset),
+                cx,
+            ))
+        }
+        let mut page = div()
+            .size_full()
+            .bg(rgb(t.bg))
+            .child(header)
+            .child(filters)
+            .child(info);
+        let y = top + 162.;
+        let height = (h - y - bottom - if f.multi { 65. } else { 0. }).max(80.);
+        let ids = if f.target.is_some() {
+            f.visible
+                .iter()
+                .copied()
+                .filter(|&i| f.available(&self.wall, i))
+                .collect::<Vec<_>>()
+        } else {
+            f.visible.clone()
+        };
+        if ids.is_empty() {
+            let empty = c.entries.is_empty();
+            page = page.child(
+                at(pad, y, width, height)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(16.))
+                    .child(icon("heart", 38., t.muted))
+                    .child(t.heading(if empty {
+                        "还没有关注的主播"
+                    } else {
+                        "没有符合条件的主播"
+                    }))
+                    .child(label(
+                        if empty {
+                            "用 B 站房间号或直播间链接添加，关注仅保存在本机"
+                        } else {
+                            "试试其他关键词或分组，原位选人会隐藏已上墙的主播"
+                        },
+                        14.,
+                        t.muted,
+                    ))
+                    .child(if empty {
+                        button("添加关注", F::Add, true, t, cx)
+                    } else {
+                        button("清除筛选", F::Reset, true, t, cx)
+                    }),
+            );
+        } else {
+            let (ideal, min) = match c.view {
+                View::Cover => (345., 235.),
+                View::Compact => (337., 305.),
+                View::Avatar => (163., 150.),
+                View::List => (w, w),
+            };
+            let cols = if c.columns == 0 {
+                (width / ideal).round().max(1.) as usize
+            } else {
+                c.columns.min((width / min).floor().max(1.) as usize)
+            };
+            let gap = 14.;
+            let cw = (width + gap) / cols as f32 - gap;
+            let ch = match c.view {
+                View::Cover => cw * 9. / 16.,
+                View::Compact => 100.,
+                View::Avatar => 166.,
+                View::List => 76.,
+            };
+            if self.columns.get() != cols && self.anchor.get().is_none() {
+                self.remember_anchor()
+            }
+            self.columns.set(cols);
+            if let Some(i) = self.anchor.take() {
+                if let Some(n) = ids.iter().position(|x| *x == i) {
+                    self.list
+                        .scroll_to_item_strict(n / cols, ScrollStrategy::Top)
+                }
+            }
+            let view = c.view;
+            let list = uniform_list(
+                "following-list",
+                ids.len().div_ceil(cols),
+                cx.processor(move |v, range: Range<usize>, _, cx| {
+                    range
+                        .map(|row| {
+                            let mut line = div().w(px(width)).h(px(ch + gap)).flex().gap(px(gap));
+                            for &i in ids.iter().skip(row * cols).take(cols) {
+                                line = line.child(v.follow_card(i, cw, ch, view, t, cx))
+                            }
+                            line
+                        })
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.list)
+            .size_full();
+            page = page.child(at(pad, y, width, height).overflow_hidden().child(list))
+        }
+        if f.multi {
+            let mut bar = at(pad, h - bottom - 56., width, 54.)
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(t.heading(format!("已选 {} 位", f.selected.len())))
+                .child(div().flex_1());
+            if !f.selected.is_empty() {
+                bar = bar
+                    .child(button("移除", F::Open(Panel::Remove), false, t, cx))
+                    .child(button("移至分组", F::Open(Panel::Move), false, t, cx))
+                    .child(button("预览上墙", F::Preview, true, t, cx))
+            }
+            page = page.child(bar)
+        }
+        page
+    }
+}

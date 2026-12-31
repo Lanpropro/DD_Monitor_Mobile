@@ -1,6 +1,6 @@
 [package]
 name = "ddmonitor-gpui"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 publish = false
 
@@ -11,8 +11,10 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+image = { version = "0.25", default-features = false }
 gpui = { version = "=0.3.0", default-features = false }
 gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "311927178ddaf611a997b2f0db39483d9f093350", default-features = false }
 android-activity = { version = "0.6.1", features = ["native-activity"] }

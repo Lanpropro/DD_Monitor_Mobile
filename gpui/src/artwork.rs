@@ -9,6 +9,7 @@ pub fn picture(data: &[u8]) -> Arc<RenderImage> {
 
 pub fn icon(name: &str, size: f32, color: u32) -> impl IntoElement {
     let path = match name {
+        "search" => "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6",
         "person" => "M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21a8 7 0 0 1 16 0",
         "history"=>"M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v6l4 2",
         "bag"=>"M4 7h16l2 14H2zM9 9V5a3 3 0 1 1 6 0v4",

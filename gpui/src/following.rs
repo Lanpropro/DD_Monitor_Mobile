@@ -1,0 +1,371 @@
+use crate::{
+    catalog::{self, Catalog, Group, Room, Sort, Status, View},
+    model::Wall,
+    placement::{canonical, Plan, Target},
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+pub const BILI: &str = "bilibili";
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Input {
+    Search,
+    PickerSearch,
+    Room,
+    Direct,
+    Folder,
+    Note(usize),
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Panel {
+    Picker,
+    Loading,
+    Candidate,
+    Details(usize),
+    Place,
+    Replace(Target),
+    Batch,
+    Assign(usize),
+    Filters,
+    Groups,
+    Move,
+    Remove,
+    Delete(usize),
+    Error,
+    RetryRoom,
+    Locate(usize),
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FollowAction {
+    Add,
+    Open(Panel),
+    Prompt(Input),
+    Refresh,
+    Retry,
+    Reset,
+    Group(Group),
+    Status(Status),
+    Sort(Sort),
+    Platform(bool),
+    View(View),
+    Columns(i32),
+    Details,
+    Folder(usize),
+    Special(usize),
+    Pin(usize),
+    Manage,
+    Hold(usize),
+    Pick(usize),
+    InPlace(usize),
+    PickerLive,
+    Full,
+    CancelTarget,
+    Place(usize),
+    Confirm,
+    Preview,
+    Omit(usize),
+    Clear,
+    Find(usize),
+    Layout,
+    MoveOne(usize),
+    RemoveOne(usize),
+    CommitRemove,
+    CommitDelete(usize),
+    Dismiss,
+}
+pub enum Request {
+    Text(Input),
+    Lookup(usize, bool),
+    Refresh(Vec<usize>),
+}
+#[derive(Default)]
+pub struct Following {
+    pub data: Catalog,
+    pub query: String,
+    pub picker_query: String,
+    held_picker: Option<Vec<usize>>,
+    pub visible: Vec<usize>,
+    pub multi: bool,
+    pub selected: Vec<usize>,
+    pub panel: Option<Panel>,
+    pub target: Option<Target>,
+    pub candidate: Option<Room>,
+    pub direct: bool,
+    pub folder: usize,
+    pub plan: Option<Plan>,
+    pub scroll_to: Option<usize>,
+    pub message: String,
+    pub failed: HashSet<usize>,
+    pub requests: HashMap<usize, Request>,
+    pub queued: VecDeque<usize>,
+    pub visited: HashSet<usize>,
+    pub foreground: bool,
+    pub unreadable: bool,
+    pub unsaved: bool,
+    token: usize,
+}
+impl Following {
+    pub fn new(dir: Option<&std::path::Path>) -> Self {
+        let mut state = Self {
+            foreground: true,
+            ..Self::default()
+        };
+        if let Some(dir) = dir {
+            match catalog::load(dir) {
+                Ok(data) => state.data = data,
+                Err(_) => {
+                    state.unreadable = true;
+                    state.message = "关注文件读取失败，原文件已保留。请重试".into()
+                }
+            }
+        }
+        state.filter();
+        state
+    }
+    pub fn save(&mut self, dir: Option<&std::path::Path>) {
+        if self.unreadable {
+            return;
+        }
+        self.unsaved = dir.is_none_or(|d| catalog::save(d, &self.data).is_err());
+        if self.unsaved {
+            self.message = "保存失败，请检查可用空间后重试".into()
+        }
+    }
+    pub fn request(&mut self, kind: Request) -> usize {
+        self.token = self.token % 2_000_000_000 + 1;
+        self.requests.insert(self.token, kind);
+        self.token
+    }
+    pub fn filter(&mut self) {
+        self.visible = self.data.filtered(&self.query)
+    }
+    pub fn reset(&mut self) {
+        self.data.group = Group::All;
+        self.data.status = Status::All;
+        self.data.platform.clear();
+        self.query.clear();
+        self.filter()
+    }
+    pub fn locate(&mut self, i: usize) {
+        if !self.visible.contains(&i) {
+            self.reset()
+        }
+        self.scroll_to = Some(i)
+    }
+    pub fn cancel_input(&mut self) {
+        self.release_picker();
+        self.requests
+            .retain(|_, r| !matches!(r, Request::Lookup(..) | Request::Text(_)));
+        self.candidate = None;
+        self.direct = false;
+        self.plan = None;
+        self.panel = None;
+    }
+    pub fn cancel_target(&mut self) {
+        self.cancel_input();
+        self.target = None;
+        self.picker_query.clear()
+    }
+    pub fn toggle(&mut self, i: usize) {
+        if i >= self.data.entries.len() {
+            return;
+        }
+        if let Some(n) = self.selected.iter().position(|v| *v == i) {
+            self.selected.remove(n);
+        } else {
+            self.selected.push(i)
+        }
+    }
+    pub fn clear(&mut self) {
+        self.selected.clear();
+        self.multi = false;
+    }
+    pub fn plan(&mut self, wall: &Wall) {
+        let ids: Vec<_> = self
+            .selected
+            .iter()
+            .map(|&i| {
+                let r = &self.data.entries[i].room;
+                if r.platform == BILI {
+                    r.id
+                } else {
+                    0
+                }
+            })
+            .collect();
+        self.plan = Some(wall.plan(&ids))
+    }
+    pub fn available(&self, wall: &Wall, i: usize) -> bool {
+        let r = &self.data.entries[i].room;
+        r.platform == BILI && wall.room_slot(r.id).is_none()
+    }
+    pub fn hold_picker(&mut self, wall: &Wall) {
+        if self.panel == Some(Panel::Picker) {
+            self.held_picker = Some(self.picker(wall));
+        }
+    }
+    pub fn release_picker(&mut self) {
+        self.held_picker = None;
+    }
+    pub fn picker(&self, wall: &Wall) -> Vec<usize> {
+        if let Some(ids) = &self.held_picker {
+            return ids.clone();
+        }
+        let mut ids: Vec<_> = self
+            .data
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                (self.available(wall, i)
+                    && (!self.data.picker_live || e.room.live == Some(true))
+                    && e.matches(&self.picker_query))
+                .then_some(i)
+            })
+            .collect();
+        ids.sort_by_key(|&i| {
+            let e = &self.data.entries[i];
+            (e.folder, !e.special, e.room.live != Some(true))
+        });
+        ids
+    }
+    pub fn target_valid(&self, wall: &Wall) -> bool {
+        let Some(t) = self.target else { return true };
+        wall.in_place(t.slot) == Some(t)
+    }
+    pub fn original(&self, wall: &Wall) -> Option<usize> {
+        self.target
+            .and_then(|t| wall.slots[t.slot]?.live)
+            .map(canonical)
+    }
+    pub fn lookup(&self, id: usize) -> Option<&Room> {
+        self.data
+            .index(BILI, canonical(id))
+            .map(|i| &self.data.entries[i].room)
+    }
+    pub fn queue_refresh(&mut self) {
+        if self.pending() != 0 {
+            return;
+        }
+        self.queued = self
+            .data
+            .entries
+            .iter()
+            .filter_map(|e| (e.room.platform == BILI).then_some(e.room.id))
+            .collect()
+    }
+    pub fn pending(&self) -> usize {
+        self.queued.len()
+            + self
+                .requests
+                .values()
+                .map(|r| match r {
+                    Request::Refresh(ids) => ids.len(),
+                    _ => 0,
+                })
+                .sum::<usize>()
+    }
+    pub fn next_refresh(&mut self) -> Option<(usize, Vec<usize>)> {
+        if !self.foreground || self.queued.is_empty() || self.pending() != self.queued.len() {
+            return None;
+        }
+        let ids: Vec<_> = self.queued.drain(..self.queued.len().min(50)).collect();
+        Some((self.request(Request::Refresh(ids.clone())), ids))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample() -> Following {
+        let mut f = Following::new(None);
+        for id in [1, 2, 3] {
+            f.data
+                .add(
+                    Room {
+                        platform: BILI.into(),
+                        id,
+                        name: format!("主播{id}"),
+                        live: Some(id != 3),
+                        ..Room::default()
+                    },
+                    0,
+                )
+                .unwrap();
+        }
+        f.filter();
+        f
+    }
+    #[test]
+    fn selection_and_query_independent_of_view_and_sort() {
+        let mut f = sample();
+        f.toggle(1);
+        f.toggle(2);
+        f.toggle(0);
+        f.toggle(2);
+        f.toggle(2);
+        f.query = "zb".into();
+        for v in [View::List, View::Avatar, View::Compact, View::Cover] {
+            f.data.view = v;
+            f.filter();
+            assert_eq!(f.selected, [1, 0, 2]);
+            assert_eq!(f.visible.len(), 3);
+        }
+        f.plan(&Wall::default());
+        assert_eq!(
+            f.plan.unwrap().rows.iter().map(|r| r.0).collect::<Vec<_>>(),
+            [2, 1, 3]
+        );
+    }
+    #[test]
+    fn live_refresh_does_not_move_a_pressed_picker_row() {
+        let mut f = sample();
+        let w = Wall::default();
+        f.panel = Some(Panel::Picker);
+        f.data.picker_live = true;
+        f.hold_picker(&w);
+        let mut room = f.data.entries[0].room.clone();
+        room.live = Some(false);
+        assert!(f.data.refresh(room));
+        assert_eq!(f.picker(&w), [0, 1]);
+        f.release_picker();
+        assert_eq!(f.picker(&w), [1]);
+        f.hold_picker(&w);
+        f.cancel_target();
+        f.data.picker_live = false;
+        assert_eq!(f.picker(&w), [1, 0, 2]);
+    }
+
+    #[test]
+    fn picker_filters_occupied_and_cancel_ignores_late_reply() {
+        let mut w = Wall::default();
+        let mut f = sample();
+        w.place_live(w.target(0).unwrap(), 1).unwrap();
+        f.target = w.in_place(1);
+        f.data.picker_live = true;
+        assert_eq!(f.picker(&w), [1]);
+        let token = f.request(Request::Lookup(99, true));
+        f.queue_refresh();
+        f.cancel_target();
+        f.foreground = false;
+        assert!(f.next_refresh().is_none());
+        f.foreground = true;
+        assert!(!f.requests.contains_key(&token));
+        assert!(f.target.is_none());
+        assert!(w.slots[1].is_none());
+        assert_eq!(f.next_refresh().unwrap().1, [1, 2, 3]);
+        assert!(f.next_refresh().is_none());
+    }
+
+    #[test]
+    fn large_catalog_refresh_is_serial_and_coalesces_repeated_requests() {
+        let mut f = sample();
+        f.queued.extend(1..=51);
+        let (token, first) = f.next_refresh().unwrap();
+        assert_eq!(first.len(), 50);
+        f.queue_refresh();
+        assert!(f.next_refresh().is_none());
+        assert_eq!(f.pending(), 51);
+        f.requests.remove(&token);
+        assert_eq!(f.next_refresh().unwrap().1, [51]);
+    }
+}
