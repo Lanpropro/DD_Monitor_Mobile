@@ -55,14 +55,14 @@ pub struct Room {
 }
 
 impl Room {
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         (1..=MAX_ROOM).contains(&self.id)
             && self.alias <= MAX_ROOM
             && !self.platform.trim().is_empty()
             && !self.name.trim().is_empty()
     }
 
-    fn clean_images(&mut self) {
+    pub(crate) fn clean_images(&mut self) {
         for url in [&mut self.avatar, &mut self.cover] {
             if let Some(pos) = url.find(['?', '#']) {
                 url.truncate(pos);
@@ -157,6 +157,8 @@ pub enum Sort {
 pub struct Catalog {
     version: u32,
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub history: crate::history::History,
     pub groups: Vec<String>,
     pub view: View,
     pub columns: usize,
@@ -173,6 +175,7 @@ impl Default for Catalog {
         Self {
             version: 1,
             entries: Vec::new(),
+            history: Default::default(),
             groups: vec![DEFAULT_GROUP.to_owned()],
             view: View::Cover,
             columns: 0,
@@ -361,6 +364,7 @@ impl Catalog {
         let mut keys = HashSet::new();
         let mut names = HashSet::new();
         self.version == 1
+            && self.history.valid()
             && self.columns <= 12
             && self
                 .groups
@@ -394,6 +398,9 @@ pub fn load(dir: &Path) -> io::Result<Catalog> {
         Ok(mut catalog) if catalog.valid() => {
             for entry in &mut catalog.entries {
                 entry.reindex();
+            }
+            for v in &mut catalog.history.recent {
+                v.room.clean_images()
             }
             Ok(catalog)
         }

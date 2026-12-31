@@ -503,6 +503,15 @@ impl Viewer {
                     ))
                 }
             }
+            Panel::ClearHistory => {
+                title = "清空观看历史？".into();
+                body=body.child(div().text_size(px(15.)).text_color(rgb(t.text)).p(px(12.)).child("将清空本地最近观看、经常观看和主播观看次数。保留关注、分组、组合及当前正在播放的房间。"));
+                footer = footer.child(b("取消", F::Dismiss, false)).child(b(
+                    "确认清空",
+                    F::ClearHistory,
+                    true,
+                ));
+            }
             Panel::Remove | Panel::Delete(_) => {
                 let (desc, action) = if let Panel::Delete(i) = p {
                     title = format!("删除「{}」？", c.groups[i]);

@@ -17,6 +17,8 @@ mod gestures;
 #[cfg(any(test, target_os = "android"))]
 mod grid;
 #[cfg(any(test, target_os = "android"))]
+mod history;
+#[cfg(any(test, target_os = "android"))]
 mod layout;
 #[cfg(any(test, target_os = "android"))]
 mod model;

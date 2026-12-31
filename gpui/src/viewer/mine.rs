@@ -213,6 +213,126 @@ impl Viewer {
             .child(body)
     }
 
+    fn recent_card(
+        &self,
+        visit: &crate::history::Visit,
+        cw: f32,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        use super::follows::{clipped, elapsed};
+        let r = &visit.room;
+        let image = self.photos.borrow_mut().get(&r.cover, false);
+        let preview = div()
+            .w(px(cw))
+            .h(px(cw * 9. / 16.))
+            .overflow_hidden()
+            .rounded(px(12.))
+            .bg(rgb(t.card))
+            .flex()
+            .items_center()
+            .justify_center();
+        let preview = if let Some(cover) = image {
+            preview.child(img(cover).size_full().object_fit(ObjectFit::Cover))
+        } else {
+            preview.child(self.avatar(r, 56.))
+        };
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .w(px(cw))
+            .flex_shrink_0()
+            .items_start()
+            .child(preview)
+            .child(
+                clipped(r.name.clone(), 15., t.text)
+                    .w_full()
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(clipped(format!("B 站　·　{}前", elapsed(visit.time)), 13., t.muted).w_full());
+        tap(card, Action::Follow(F::Recent(r.id)), cx)
+    }
+
+    fn history_rows(&self, w: f32, t: Theme, cx: &Context<Self>) -> Div {
+        use super::follows::{clipped, elapsed};
+        let c = &self.follows.data;
+        if self.follows.unreadable || self.follows.unsaved {
+            return tap(
+                t.row()
+                    .child(label("本地记录读写失败，轻触重试", 14., t.accent)),
+                Action::Follow(F::Retry),
+                cx,
+            );
+        }
+        let mut body = div().w_full().flex().flex_col().gap(px(9.));
+        let header = t
+            .row()
+            .rounded(px(10.))
+            .child(label("暂停记录", 15., t.text))
+            .child(div().flex_1())
+            .child(toggle(c.history.paused, false, t));
+        body = body.child(tap(header, Action::Follow(F::PauseHistory), cx));
+        if c.history.recent.is_empty() && !c.entries.iter().any(|e| e.visits > 0) {
+            return body.child(tap(
+                label(
+                    if c.history.paused {
+                        "已暂停记录，仍可正常观看"
+                    } else {
+                        "还没有历史，前往关注选择主播 ›"
+                    },
+                    15.,
+                    t.accent,
+                )
+                .h(px(64.)),
+                Action::Page(Page::Follows),
+                cx,
+            ));
+        }
+        body = body.child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(label(
+                    format!("最近 {} 个房间", c.history.recent.len()),
+                    14.,
+                    t.muted,
+                ))
+                .child(tap(
+                    label("清空历史", 14., t.accent).h(px(46.)).w(px(90.)),
+                    Action::Follow(F::Open(FollowPanel::ClearHistory)),
+                    cx,
+                )),
+        );
+        for v in &c.history.recent {
+            let r = &v.room;
+            let info = div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .flex_1()
+                .gap(px(5.))
+                .child(clipped(r.name.clone(), 15., t.text))
+                .child(clipped(
+                    format!("B 站　·　{}　·　{}", r.id, r.title),
+                    13.,
+                    t.muted,
+                ));
+            let row = t
+                .row()
+                .rounded(px(12.))
+                .h(px(72.))
+                .child(self.avatar(r, 46.))
+                .child(info)
+                .when(w > 390., |e| {
+                    e.child(label(format!("{}前", elapsed(v.time)), 13., t.muted))
+                })
+                .child(icon("right", 16., t.muted));
+            body = body.child(tap(row, Action::Follow(F::Recent(r.id)), cx));
+        }
+        body
+    }
     fn mine_body(&self, w: f32, t: Theme, cx: &Context<Self>) -> Div {
         let p = &self.wall.profile;
         let mut body = div().flex().flex_col().w_full().py(px(16.)).gap(px(12.));
@@ -290,7 +410,17 @@ impl Viewer {
                         body = body.child(row(name, info, Action::Profile(Detail(i))));
                     }
                 }
-                Some(0) => body = body.child(self.account_panel(t, cx)),
+                Some(0) => {
+                    body = body.child(self.account_panel(t, cx)).child(row(
+                        "观看历史",
+                        if self.follows.data.history.paused {
+                            "已暂停"
+                        } else {
+                            "查看与清理"
+                        },
+                        Action::Profile(Open(Section::History)),
+                    ))
+                }
                 Some(2) => {
                     body=body.child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
                         .child(note("轻触切换继续播放、仅保留声音或暂停。关注抽屉仍展示直播墙。退到系统后台时暂停。"));
@@ -486,7 +616,7 @@ impl Viewer {
                     let dest = match m {
                         0 => Action::Profile(Open(Section::History)),
                         1 => Action::Profile(Open(Section::Sets)),
-                        _ => Action::Page(Page::Follows),
+                        _ => Action::Follow(F::Group(crate::catalog::Group::Frequent)),
                     };
                     body = body.child(
                         div()
@@ -517,13 +647,14 @@ impl Viewer {
                             .filter(|(_, e)| e.visits > 0)
                             .collect::<Vec<_>>();
                         entries.sort_by_key(|(_, e)| std::cmp::Reverse(e.visits));
-                        for (i, e) in entries.iter().take(5) {
+                        for (i, e) in entries.iter().take(16) {
                             let card = div()
                                 .flex()
                                 .flex_col()
                                 .gap(px(7.))
                                 .items_center()
-                                .w(px((w / 5. - 14.).min(120.)))
+                                .w(px((w / 5. - 14.).clamp(84., 120.)))
+                                .flex_shrink_0()
                                 .child(self.avatar(&e.room, 56.))
                                 .child(
                                     super::follows::clipped(e.room.name.clone(), 14., t.text)
@@ -552,27 +683,32 @@ impl Viewer {
                             ));
                         }
                     } else {
-                        let cw = (w - 32.) / 3.;
-                        for (i, (name, _)) in ROOMS.iter().take(3).enumerate() {
-                            let card = div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(7.))
-                                .w(px(cw))
-                                .items_start()
-                                .child(
-                                    img(self.art[i].clone())
-                                        .w(px(cw))
-                                        .h(px(cw * 9. / 16.))
-                                        .object_fit(ObjectFit::Cover)
-                                        .rounded(px(12.)),
+                        let cw = ((w - 32.) / 3.).clamp(160., 300.);
+                        for visit in self.follows.data.history.recent.iter().take(12) {
+                            line = line.child(self.recent_card(visit, cw, t, cx));
+                        }
+                        if self.follows.data.history.recent.is_empty() {
+                            line = line.child(tap(
+                                label(
+                                    if self.follows.data.history.paused {
+                                        "已暂停记录，前往管理 ›"
+                                    } else {
+                                        "观看后会在这里显示，前往关注 ›"
+                                    },
+                                    15.,
+                                    t.accent,
                                 )
-                                .child(label(*name, 15., t.text))
-                                .child(label("本地演示", 13., t.muted));
-                            line = line.child(tap(card, Action::Room(i), cx));
+                                .h(px(60.)),
+                                if self.follows.data.history.paused {
+                                    dest
+                                } else {
+                                    Action::Page(Page::Follows)
+                                },
+                                cx,
+                            ))
                         }
                     }
-                    body = body.child(line);
+                    body = body.child(line.id(("mine-section", m)).overflow_x_scroll());
                 }
                 if !p.prefs.shown.contains(&true) {
                     body = body.child(note("点右上角的编辑，选择常用功能。"));
@@ -599,11 +735,7 @@ impl Viewer {
                     ))
                 }
             }
-            Section::History => {
-                for (i, (name, _)) in ROOMS.iter().enumerate() {
-                    body = body.child(row(name, "演示 · 选位", Action::Room(i)))
-                }
-            }
+            Section::History => body = body.child(self.history_rows(w, t, cx)),
             Section::Sets => {
                 body = body.child(note(
                     "示例布局不含真实房间。可在直播墙切换预设，组合保存将在后续开放。",

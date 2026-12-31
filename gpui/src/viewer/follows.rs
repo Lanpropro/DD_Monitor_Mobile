@@ -58,6 +58,8 @@ pub(super) fn elapsed(since: u64) -> String {
         "未知".into()
     } else if min == 0 {
         "不到 1 分钟".into()
+    } else if min >= 1440 {
+        format!("{} 天", min / 1440)
     } else if min < 60 {
         format!("{min} 分钟")
     } else {

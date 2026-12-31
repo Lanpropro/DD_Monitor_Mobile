@@ -78,6 +78,7 @@ impl Viewer {
             Some(id) => self
                 .follows
                 .lookup(id)
+                .or_else(|| self.follows.data.history.get(canonical(id)))
                 .map(|r| r.name.clone())
                 .unwrap_or_else(|| format!("B 站 · {id}")),
         }
@@ -87,9 +88,19 @@ impl Viewer {
     }
     pub(super) fn watch_started(&mut self, id: usize) {
         let id = canonical(id);
-        if self.follows.visited.insert(id) && self.follows.lookup(id).is_some() {
-            self.follows.data.visit(BILI, id);
-            self.save_follows()
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if self.follows.first_frame(id, time) {
+            if self.follows.lookup(id).is_none() {
+                let token = self.follows.request(Request::History(id));
+                crate::video_bridge::command(&json!({"room":id,"token":token}).to_string());
+            }
+            self.save_follows();
+            if self.follow_press.is_none() {
+                self.refresh_order()
+            }
         }
     }
     fn show_follow(&mut self, panel: Panel) {
@@ -270,6 +281,13 @@ impl Viewer {
                     self.save_follows()
                 }
             }
+            Request::History(id) => {
+                if let Ok(r) = serde_json::from_str::<Room>(data) {
+                    if r.id == id && self.follows.data.history.update(r) {
+                        self.save_follows()
+                    }
+                }
+            }
             Request::Lookup(requested, direct) => {
                 let room = serde_json::from_str::<Room>(data)
                     .ok()
@@ -404,6 +422,30 @@ impl Viewer {
         let mut filter = false;
         let mut save = false;
         match action {
+            F::Recent(id) => {
+                self.follows.cancel_target();
+                self.follows.clear();
+                if let Some(i) = self.follows.data.index(BILI, id) {
+                    self.choose_room(i);
+                } else if let Some(slot) = self.wall.room_slot(id) {
+                    self.show_follow(Panel::Locate(slot));
+                } else if let Some(room) = self.follows.data.history.get(id).cloned() {
+                    self.follows.candidate = Some(room);
+                    self.show_follow(Panel::Place)
+                }
+            }
+            F::PauseHistory => {
+                self.follows.data.history.paused = !self.follows.data.history.paused;
+                save = true
+            }
+            F::ClearHistory => {
+                self.follows.data.clear_history();
+                self.follows
+                    .requests
+                    .retain(|_, r| !matches!(r, Request::History(_)));
+                self.close_follow();
+                filter = true
+            }
             F::Add if self.follows.unreadable => {
                 self.fail_follow("无法读取本地关注，已保留原文件，请先重试")
             }
@@ -442,6 +484,7 @@ impl Viewer {
             }
             F::Group(g) => {
                 if self.wall.page == Page::Mine {
+                    self.follows.reset();
                     self.wall.page = Page::Follows;
                     self.wall.all_follows = true;
                 }

@@ -33,9 +33,13 @@ pub enum Panel {
     Error,
     RetryRoom,
     Locate(usize),
+    ClearHistory,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FollowAction {
+    Recent(usize),
+    PauseHistory,
+    ClearHistory,
     Add,
     Open(Panel),
     Prompt(Input),
@@ -76,6 +80,7 @@ pub enum Request {
     Text(Input),
     Lookup(usize, bool),
     Refresh(Vec<usize>),
+    History(usize),
 }
 #[derive(Default)]
 pub struct Following {
@@ -242,6 +247,10 @@ impl Following {
             .index(BILI, canonical(id))
             .map(|i| &self.data.entries[i].room)
     }
+    pub fn first_frame(&mut self, id: usize, time: u64) -> bool {
+        let id = canonical(id);
+        !self.unreadable && self.visited.insert(id) && self.data.record(id, time)
+    }
     pub fn queue_refresh(&mut self) {
         if self.pending() != 0 {
             return;
@@ -276,6 +285,21 @@ impl Following {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_frame_tracks_a_continuous_session_only_once() {
+        let mut f = Following::new(None);
+        assert!(f.first_frame(55, 9));
+        assert!(!f.first_frame(canonical(55), 10));
+        f.data.clear_history();
+        assert!(!f.first_frame(55, 12));
+        f.visited.clear();
+        assert!(f.first_frame(55, 14));
+        f.data.history.paused = true;
+        assert!(!f.first_frame(100, 15));
+        f.data.history.paused = false;
+        assert!(!f.first_frame(100, 16));
+        assert_eq!(f.data.history.recent.len(), 1);
+    }
     fn sample() -> Following {
         let mut f = Following::new(None);
         for id in [1, 2, 3] {
