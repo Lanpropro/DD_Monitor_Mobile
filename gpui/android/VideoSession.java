@@ -153,12 +153,7 @@ final class VideoSession implements Player.Listener {
                     if (closed || token != request) return;
                     trace("lookupMs="+(SystemClock.elapsedRealtime()-requestedAt));
                     if (result == null) {
-                        source = null;
-                        cdn = 0;
-                        waiting = true;
-                        emit("waiting");
-                        if (active) main.postDelayed(checkRoom,60000);
-                        activity.syncSound();
+                        waitForBroadcast(true);
                         return;
                     }
                     source = result;
@@ -229,9 +224,10 @@ final class VideoSession implements Player.Listener {
             player = new ExoPlayer.Builder(activity,channel.renderers(activity))
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(activity).setDataSourceFactory(http)).build();
             player.addListener(this);
+            ExoPlayer owner = player;
             player.addAnalyticsListener(new AnalyticsListener() {
                 @Override public void onVideoDecoderInitialized(EventTime time,String name,long timestamp,long duration) {
-                    if (closed) return;
+                    if (closed || player != owner) return;
                     // Classify only known codec families. Do not export vendor names.
                     decoder = name.startsWith("c2.android.") || name.startsWith("OMX.google.") ? 1 :
                         name.startsWith("c2.goldfish.") ? 2 : 3;
@@ -239,7 +235,7 @@ final class VideoSession implements Player.Listener {
                     measure(VIDEO,decoder,duration);
                 }
                 @Override public void onAudioDecoderInitialized(EventTime time,String name,long timestamp,long duration) {
-                    if (!closed) measure(AUDIO,duration);
+                    if (!closed && player == owner) measure(AUDIO,duration);
                 }
             });
             player.setVideoTextureView(texture);
@@ -458,18 +454,29 @@ final class VideoSession implements Player.Listener {
     @Override public void onPlaybackStateChanged(int state) {
         if (state==Player.STATE_BUFFERING && !closed) measure(BUFFERING,++buffered);
         if (state==Player.STATE_ENDED && !closed) {
-            recovery.cancel();
-            renderedVideo = false;
-            syncChat();
-            // Only an authoritative offline response may display the waiting state.
-            source = null;
-            cdn = 0;
-            waiting = true;
-            emit("checking");
-            activity.syncSound();
-            if (active) main.postDelayed(checkRoom, 1000);
+            waitForBroadcast(false);
         }
     }
+    // Keep room, mix and user intent, but not the decoder of a finished stream.
+    // STATE_ENDED can be a transient end-of-playlist, so verify it before
+    // reporting an offline room. Leave the Media3 callback before releasing.
+    private void waitForBroadcast(boolean confirmed) {
+        recovery.cancel();
+        main.removeCallbacks(recoverLive);
+        main.removeCallbacks(checkRoom);
+        renderedVideo = waitingForStill = false;
+        source = null;
+        cdn = 0;
+        waiting = true;
+        syncChat();
+        emit(confirmed ? "waiting" : "checking");
+        activity.syncSound();
+        if (player != null) main.post(() -> {
+            if (!closed && waiting) releasePlayer();
+        });
+        if (active) main.postDelayed(checkRoom,confirmed ? 60000 : 1000);
+    }
+
     private void recoverLiveWindow() {
         if (closed || source == null) return;
         LiveWindowRecovery.Action action = recovery.take(SystemClock.elapsedRealtime(),active,paused,pagePause);
@@ -520,17 +527,24 @@ final class VideoSession implements Player.Listener {
         failed(false);
     }
 
+    private void releasePlayer() {
+        if (player == null) return;
+        player.removeListener(this);
+        player.clearVideoTextureView(texture);
+        player.release();
+        player = null;
+        decoder = rendered = 0;
+        sampledAt = 0;
+        trace("player released");
+    }
+
     void release() {
         closed = true;
         chat.release();
         recovery.cancel();
         if (lookup != null) lookup.cancel(true);
         main.removeCallbacksAndMessages(null);
-        if (player != null) {
-            player.removeListener(this);
-            player.clearVideoTextureView(texture);
-            player.release();
-        }
+        releasePlayer();
         parent.removeView(clip);
         measure(RELEASE);
         trace("released");

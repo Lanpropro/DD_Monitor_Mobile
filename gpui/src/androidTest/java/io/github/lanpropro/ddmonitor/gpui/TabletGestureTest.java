@@ -17,7 +17,7 @@ public final class TabletGestureTest extends Instrumentation {
     private static final String TAG = "DDMGestureTest";
     private static final String TARGET = "io.github.lanpropro.ddmonitor.gpui";
     private Activity activity;
-    private boolean dualFixture, accountFixture;
+    private boolean dualFixture, accountFixture, endedFixture;
     private int soakMinutes;
 
     @Override public void onCreate(Bundle args) {
@@ -27,6 +27,7 @@ public final class TabletGestureTest extends Instrumentation {
             String minutes = args.getString("minutes");
             if ("1".equals(minutes) || "120".equals(minutes)) soakMinutes = Integer.parseInt(minutes);
         }
+        endedFixture = args != null && "ended".equals(args.getString("fixture"));
         dualFixture = args != null && "dual".equals(args.getString("fixture"));
         start();
     }
@@ -34,10 +35,10 @@ public final class TabletGestureTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if ((!dualFixture && !accountFixture && soakMinutes == 0) || !TARGET.equals(getTargetContext().getPackageName())
+            if ((!dualFixture && !accountFixture && !endedFixture && soakMinutes == 0) || !TARGET.equals(getTargetContext().getPackageName())
                     || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
                     || !"ranchu".equals(Build.HARDWARE) || !"x86_64".equals(Build.SUPPORTED_ABIS[0])) {
-                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual, account or four with -e minutes 1 or 120");
+                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual, ended, account or four with -e minutes 1 or 120");
             }
             if (accountFixture) {
                 AccountStoreTest.verify(getTargetContext());
@@ -51,6 +52,13 @@ public final class TabletGestureTest extends Instrumentation {
             activity = startActivitySync(intent);
             waitForIdleSync();
             SystemClock.sleep(2800);
+            if (endedFixture) {
+                requireFixtureWindow();
+                EndedTest.verify(this, (TabletActivity) activity);
+                result.putString("stream", "Ended stream released and rejoined. Other player retained.");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (soakMinutes > 0) {
                 requireFixtureWindow();
                 SoakTest.measure(this, (TabletActivity) activity, soakMinutes);
