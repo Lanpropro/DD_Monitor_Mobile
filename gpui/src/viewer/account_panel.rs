@@ -1,0 +1,178 @@
+use super::follows::clipped;
+use super::*;
+use crate::{accounts::Edit as A, following::BILI, placement::canonical};
+use serde_json::json;
+
+impl Viewer {
+    pub(super) fn account_action(&mut self, edit: A) {
+        let req = match edit {
+            A::Login => json!({"op":"login"}),
+            A::Manage => json!({"op":"manage"}),
+            A::Load => json!({"op":"load"}),
+            A::Read(page) => json!({"op":"read","page":page}),
+            A::Home(uid) => json!({"op":"home","uid":uid}),
+            A::Compose(i) => {
+                let Some(p) = self.wall.slots.get(i).copied().flatten() else {
+                    return;
+                };
+                let Some(id) = p.live else { return };
+                json!({"op":"compose","source":id,"room":canonical(id),"name":self.room_name(&p),"generation":p.refreshes})
+            }
+            A::Import => {
+                if self.follows.unreadable {
+                    self.accounts.report = "本地名册读取失败，请先到关注页重试".into();
+                    return;
+                }
+                self.accounts.apply(&mut self.follows.data);
+                self.follows.filter();
+                self.save_follows();
+                if self.follows.unsaved {
+                    self.accounts.report = "未能保存，请在关注页重试保存".into()
+                }
+                return;
+            }
+            A::Toggle(id) => {
+                if let Some(page) = self.accounts.remote.as_mut() {
+                    if !page.selected.remove(&id) {
+                        page.selected.insert(id);
+                    }
+                }
+                return;
+            }
+            A::All => {
+                if let Some(page) = self.accounts.remote.as_mut() {
+                    if page.selected.is_empty() {
+                        page.selected.extend(
+                            page.rooms
+                                .iter()
+                                .filter(|r| self.follows.data.index(BILI, r.id).is_none())
+                                .map(|r| r.id),
+                        );
+                    } else {
+                        page.selected.clear()
+                    }
+                }
+                return;
+            }
+            A::Cancel => {
+                self.accounts.remote = None;
+                self.accounts.report.clear();
+                return;
+            }
+        };
+        crate::video_bridge::command(&format!("account:{req}"));
+    }
+
+    pub(super) fn account_panel(&self, t: Theme, cx: &Context<Self>) -> Div {
+        let user = &self.accounts.user;
+        let line = |name: &str, hint: &str, edit: A| {
+            tap(
+                t.row()
+                    .rounded(px(10.))
+                    .child(clipped(name.to_owned(), 15., t.text).flex_1().min_w_0())
+                    .child(label(hint.to_owned(), 14., t.accent))
+                    .child(icon("right", 16., t.muted)),
+                Action::Account(edit),
+                cx,
+            )
+        };
+        let note = |text: String| {
+            div()
+                .text_color(rgb(t.muted))
+                .text_size(px(14.))
+                .p(px(9.))
+                .child(text)
+        };
+        let mut body = div().w_full().flex().flex_col().gap(px(10.));
+        if user.blocked {
+            return body
+                .child(note(
+                    "无法读取本机凭据，已保留原文件。仍可使用游客观看。".into(),
+                ))
+                .child(line("重新读取本机账号", "重试", A::Load));
+        }
+        body = body.child(line(
+            if user.current.is_empty() {
+                "以游客身份观看"
+            } else {
+                &user.current
+            },
+            "扫码添加 B 站账号",
+            A::Login,
+        ));
+        if user.count > 0 {
+            body = body.child(line(
+                "切换、设置展示身份或退出",
+                &format!("{} 个本机账号", user.count),
+                A::Manage,
+            ))
+        }
+        body=body.child(note("账号仅用于互动和手动读取关注。个人中心展示的身份可独立选择。匿名播放、本地分组与平台关注互不影响。".into()));
+        if user.current.is_empty() {
+            return body;
+        }
+        if !self.accounts.report.is_empty() {
+            body = body.child(note(self.accounts.report.clone()))
+        }
+        let Some(page) = &self.accounts.remote else {
+            return body.child(line("导入 B 站关注", "读取并勾选", A::Read(1)));
+        };
+        body = body.child(line(
+            &format!("第 {} 页　·　{} 个直播间", page.page, page.rooms.len()),
+            "结束导入",
+            A::Cancel,
+        ));
+        if !page.skipped.is_empty() {
+            body = body.child(note(format!(
+                "未取得直播间资料，已跳过 {} 人　{}",
+                page.skipped.len(),
+                page.skipped.join("、")
+            )));
+        }
+        if !page.rooms.is_empty() {
+            body = body.child(line(
+                "选择本页未关注的主播",
+                if page.selected.is_empty() {
+                    "全选"
+                } else {
+                    "全不选"
+                },
+                A::All,
+            ));
+        }
+        if !page.selected.is_empty() {
+            body = body.child(line(
+                &format!("加入本地关注 · {} 人", page.selected.len()),
+                "确认导入",
+                A::Import,
+            ));
+        } else {
+            if page.page > 1 {
+                body = body.child(line("上一页", "读取", A::Read(page.page - 1)))
+            }
+            if page.next {
+                body = body.child(line("下一页", "读取", A::Read(page.page + 1)))
+            }
+        }
+        for r in &page.rooms {
+            if self.follows.data.index(BILI, r.id).is_some() {
+                body = body.child(
+                    t.row()
+                        .child(clipped(r.name.clone(), 15., t.muted).flex_1())
+                        .child(label("已关注", 14., t.muted)),
+                )
+            } else {
+                body = body.child(line(
+                    &format!("{}　·　{}", r.name, r.id),
+                    if page.selected.contains(&r.id) {
+                        "已选中"
+                    } else {
+                        "选择"
+                    },
+                    A::Toggle(r.id),
+                ))
+            }
+        }
+        body
+    }
+}

@@ -17,10 +17,11 @@ public final class TabletGestureTest extends Instrumentation {
     private static final String TAG = "DDMGestureTest";
     private static final String TARGET = "io.github.lanpropro.ddmonitor.gpui";
     private Activity activity;
-    private boolean dualFixture;
+    private boolean dualFixture, accountFixture;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        accountFixture = args != null && "account".equals(args.getString("fixture"));
         dualFixture = args != null && "dual".equals(args.getString("fixture"));
         start();
     }
@@ -28,10 +29,16 @@ public final class TabletGestureTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if (!dualFixture || !TARGET.equals(getTargetContext().getPackageName())
+            if ((!dualFixture && !accountFixture) || !TARGET.equals(getTargetContext().getPackageName())
                     || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
                     || !"ranchu".equals(Build.HARDWARE) || !"x86_64".equals(Build.SUPPORTED_ABIS[0])) {
-                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual");
+                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual or account");
+            }
+            if (accountFixture) {
+                AccountStoreTest.verify(getTargetContext());
+                result.putString("stream","Isolated Android Keystore round trip and logout passed.");
+                finish(Activity.RESULT_OK,result);
+                return;
             }
             Intent intent = new Intent(Intent.ACTION_MAIN)
                 .setClassName(TARGET, TARGET + ".TabletActivity")

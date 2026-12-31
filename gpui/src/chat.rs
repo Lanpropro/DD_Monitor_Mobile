@@ -264,10 +264,10 @@ impl Panel {
     }
     pub fn rect(self, w: f32, h: f32) -> [f32; 4] {
         let width = self.width.min((w - 32.).max(1.));
-        let height = self.height.min((h - 166.).max(1.));
+        let height = self.height.min((h - 210.).max(1.));
         [
             16. + (w - 32. - width).max(0.) * self.x,
-            60. + (h - 166. - height).max(0.) * self.y,
+            60. + (h - 210. - height).max(0.) * self.y,
             width,
             height,
         ]
@@ -287,13 +287,13 @@ impl Panel {
             self.width = (width + dx).clamp(240., 600.).min((w - 16. - x).max(240.));
             self.height = (height + dy)
                 .clamp(180., 720.)
-                .min((h - 106. - y).max(180.));
+                .min((h - 150. - y).max(180.));
         } else {
             x += dx;
             y += dy;
         }
         self.x = ((x - 16.) / (w - 32. - self.width).max(1.)).clamp(0., 1.);
-        self.y = ((y - 60.) / (h - 166. - self.height).max(1.)).clamp(0., 1.);
+        self.y = ((y - 60.) / (h - 210. - self.height).max(1.)).clamp(0., 1.);
         if end && self.snap && !resize {
             if self.x < 0.08 {
                 self.x = 0.
@@ -470,7 +470,7 @@ mod tests {
         assert!(p.valid());
         for (w, h) in [(1280., 800.), (800., 1280.), (680., 390.), (360., 680.)] {
             let [x, y, a, b] = p.rect(w, h);
-            assert!(x >= 16. && y >= 60. && x + a <= w - 15.9 && y + b <= h - 105.9);
+            assert!(x >= 16. && y >= 60. && x + a <= w - 15.9 && y + b <= h - 149.9);
         }
     }
     #[test]

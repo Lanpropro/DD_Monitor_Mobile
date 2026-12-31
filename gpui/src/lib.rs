@@ -1,3 +1,5 @@
+#[cfg(any(test, target_os = "android"))]
+mod accounts;
 #[cfg(target_os = "android")]
 mod artwork;
 #[cfg(any(test, target_os = "android"))]

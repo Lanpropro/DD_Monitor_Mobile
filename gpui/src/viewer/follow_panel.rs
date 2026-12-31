@@ -264,6 +264,18 @@ impl Viewer {
                             .child(b("特别关注", F::Special(i), e.special))
                             .child(b("置顶", F::Pin(i), e.pinned)),
                     );
+                if r.platform == crate::following::BILI && r.uid > 0 {
+                    body = body.child(tap(
+                        t.row()
+                            .rounded(px(9.))
+                            .child(label("打开主播主页", 15., t.text))
+                            .child(div().flex_1())
+                            .child(label("哔哩哔哩", 14., t.accent))
+                            .child(icon("right", 16., t.muted)),
+                        Action::Account(crate::accounts::Edit::Home(r.uid)),
+                        cx,
+                    ));
+                }
                 if r.live == Some(true) && r.started > 0 {
                     body = body.child(
                         label(format!("已直播 {}", elapsed(r.started)), 14., t.muted)

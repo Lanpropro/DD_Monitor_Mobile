@@ -64,6 +64,7 @@ pub enum Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Account(crate::accounts::Edit),
     Chat(crate::chat::Edit),
     Diagnostic(crate::diagnostics::Control),
     Follow(crate::following::FollowAction),
@@ -292,7 +293,11 @@ impl Wall {
                     }
                 }
             }
-            Action::Chat(_) | Action::Diagnostic(_) | Action::RetrySave | Action::Follow(_) => (),
+            Action::Account(_)
+            | Action::Chat(_)
+            | Action::Diagnostic(_)
+            | Action::RetrySave
+            | Action::Follow(_) => (),
             Action::Trial(test) => {
                 let count = test.min(2);
                 self.slots = [None; 16];

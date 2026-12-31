@@ -49,6 +49,7 @@ final class VideoSession implements Player.Listener {
     private boolean closed, paused, pagePause, audioOnly, active;
     private float volume, zoom = 1;
     private long room;
+    long chatRoom;
     private int quality;
     private boolean waiting;
     private final Runnable checkRoom = () -> {
@@ -254,6 +255,7 @@ final class VideoSession implements Player.Listener {
     }
 
     void update(JSONObject item, JSONObject chatOptions, boolean foreground) throws Exception {
+        chatRoom=item.getLong("chatRoom");
         int next = item.getInt("slot");
         if (next != slot || width != item.getInt("w") || height != item.getInt("h")) {
             slot = next;

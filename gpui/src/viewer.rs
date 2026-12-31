@@ -48,6 +48,7 @@ fn motion_enabled() -> bool {
     .unwrap_or(false)
 }
 
+mod account_panel;
 mod chat_panel;
 mod design;
 mod follow_actions;
@@ -71,6 +72,7 @@ const PAGES: [(Page, &str, &str); 3] = [
 
 struct Viewer {
     wall: Wall,
+    accounts: crate::accounts::Accounts,
     diagnostics: crate::diagnostics::Diagnostics,
     chat: crate::chat::Chat,
     chat_expiry: Option<Task<()>>,
@@ -126,7 +128,11 @@ impl Viewer {
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
                         } else if id == 0 {
-                            if let Some(report) = data.strip_prefix("diagnostics:") {
+                            if let Some(report) = data.strip_prefix("accounts:") {
+                                view.accounts.update(report);
+                            } else if let Some(report) = data.strip_prefix("import:") {
+                                view.accounts.preview(report);
+                            } else if let Some(report) = data.strip_prefix("diagnostics:") {
                                 view.diagnostics.update(report);
                             } else if generation == chat_panel::INPUT {
                                 view.chat_input(&data);
@@ -184,6 +190,7 @@ impl Viewer {
         .detach();
         let mut view = Self {
             last_output: String::new(),
+            accounts: Default::default(),
             diagnostics: Default::default(),
             chat: Self::load_chat(data_dir.as_deref()),
             chat_expiry: None,
@@ -234,6 +241,7 @@ impl Viewer {
             }
         })
         .detach();
+        view.account_action(crate::accounts::Edit::Load);
         view.wake(cx);
         view
     }
@@ -335,6 +343,11 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Account(edit) = action {
+            self.account_action(edit);
+            cx.notify();
+            return;
+        }
         if let Action::Chat(edit) = action {
             self.edit_chat(edit, cx);
             return;

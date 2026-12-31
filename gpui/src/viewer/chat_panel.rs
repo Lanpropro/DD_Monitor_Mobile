@@ -169,6 +169,18 @@ impl Viewer {
                         "本路弹幕浮窗"
                     };
                     list = list.child(switch(title, self.chat.target == Some(id), a(C::Window)));
+                    if let Some(slot) = self.wall.selected {
+                        let user = &self.accounts.user.current;
+                        list = list.child(row(
+                            "发送弹幕",
+                            if user.is_empty() {
+                                "扫码登录"
+                            } else {
+                                user
+                            },
+                            Action::Account(crate::accounts::Edit::Compose(slot)),
+                        ));
+                    }
                 }
             } else {
                 list = list.child(note(
@@ -431,12 +443,32 @@ impl Viewer {
                 .child(action(a - 96., "•••", C::Options))
                 .child(action(a - 48., "×", C::Close))
                 .child(content)
-                .child(
-                    at(14., b - 44., a - 64., 44.)
+                .child(tap(
+                    at(10., b - 48., a - 58., 44.)
                         .flex()
                         .items_center()
-                        .child(label(format!("第 {} 格　·　{status}", i + 1), 12., MUTED)),
-                )
+                        .justify_center()
+                        .rounded(px(10.))
+                        .bg(rgba(0x00000042))
+                        .child(
+                            clipped(
+                                format!(
+                                    "第 {} 格　·　{}",
+                                    i + 1,
+                                    if self.accounts.user.current.is_empty() {
+                                        "登录发弹幕".into()
+                                    } else {
+                                        format!("{} 说点什么…", self.accounts.user.current)
+                                    }
+                                ),
+                                14.,
+                                WHITE,
+                            )
+                            .max_w(px(a - 75.)),
+                        ),
+                    Action::Account(crate::accounts::Edit::Compose(i)),
+                    cx,
+                ))
                 .child(
                     at(a - 44., b - 44., 44., 44.)
                         .flex()

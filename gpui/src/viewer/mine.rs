@@ -87,8 +87,28 @@ impl Viewer {
                             .flex_col()
                             .items_start()
                             .gap(px(4.))
-                            .child(t.heading("游客"))
-                            .child(label("本机 · 开发预览", 13., t.muted)),
+                            .child(
+                                super::follows::clipped(
+                                    if self.accounts.user.display.is_empty() {
+                                        "游客".into()
+                                    } else {
+                                        self.accounts.user.display.clone()
+                                    },
+                                    18.,
+                                    t.text,
+                                )
+                                .max_w(px(side - 100.))
+                                .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(label(
+                                if self.accounts.user.current.is_empty() {
+                                    "本地观看 · 管理账号"
+                                } else {
+                                    "B 站 · 管理账号"
+                                },
+                                13.,
+                                t.muted,
+                            )),
                     ),
                 Action::Profile(Open(Section::Accounts)),
                 cx,
@@ -270,6 +290,7 @@ impl Viewer {
                         body = body.child(row(name, info, Action::Profile(Detail(i))));
                     }
                 }
+                Some(0) => body = body.child(self.account_panel(t, cx)),
                 Some(2) => {
                     body=body.child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
                         .child(note("轻触切换继续播放、仅保留声音或暂停。关注抽屉仍展示直播墙。退到系统后台时暂停。"));
@@ -589,7 +610,7 @@ impl Viewer {
                 ))
             }
             Section::Store => body = body.child(note("暂无适配此开发版的扩展。")),
-            Section::Accounts => body = body.child(note("当前为游客。账号登录尚未接入。")),
+            Section::Accounts => body = body.child(self.account_panel(t, cx)),
             _ => body = body.child(note("暂无本地数据，此功能尚未接入。")),
         }
         body

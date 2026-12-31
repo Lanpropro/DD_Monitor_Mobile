@@ -113,10 +113,21 @@ public final class TabletActivity extends NativeActivity {
     }
 
     private BiliCatalog catalog;
+    private Accounts accounts;
+
+    boolean canPost(long id, int generation, long room) {
+        VideoSession s=sessions.get(id);
+        return active && s!=null && s.generation==generation && s.chatRoom==room;
+    }
 
     public void tabletCommand(String data) {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing()) return;
+            if (data.startsWith("account:")) {
+                if (accounts==null) accounts=new Accounts(this);
+                accounts.command(data.substring(8));
+                return;
+            }
             if (data.startsWith("diagnostic:")) {
                 diagnostics.command(data.substring(11));
                 return;
@@ -262,6 +273,7 @@ public final class TabletActivity extends NativeActivity {
         connectivity.unregisterNetworkCallback(connection);
         for(VideoSession s:sessions.values()) s.release();
         sessions.clear();
+        if (accounts!=null) accounts.close();
         diagnostics.close();
         documents.close();
         abandon();

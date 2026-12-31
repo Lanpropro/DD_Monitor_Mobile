@@ -35,7 +35,8 @@ impl Photos {
                 .any(|(_, u, a)| u == url && *a == avatar)
         {
             self.next = self.next % 100_000_000 + 1;
-            let token = 2_000_000_000 + self.next;
+            // Leave a separate range for editor and chat input replies.
+            let token = 2_001_000_000 + self.next;
             self.loading.push((token, url.to_string(), avatar));
             crate::video_bridge::command(
                 &json!({"token":token,"url":url,"avatar":avatar}).to_string(),
