@@ -114,8 +114,12 @@ final class Diagnostics {
         }
     }
 
+    String report() {
+        return timeline.report();
+    }
+
     private void preview() {
-        String report = timeline.report();
+        String report = report();
         ListView lines = new ListView(host);
         lines.setAdapter(new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,timeline.preview()));
         lines.setSelection(Math.max(0,lines.getCount()-8));

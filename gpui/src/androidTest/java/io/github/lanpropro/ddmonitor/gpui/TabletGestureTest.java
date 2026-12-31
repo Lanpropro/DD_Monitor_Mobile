@@ -18,10 +18,15 @@ public final class TabletGestureTest extends Instrumentation {
     private static final String TARGET = "io.github.lanpropro.ddmonitor.gpui";
     private Activity activity;
     private boolean dualFixture, accountFixture;
+    private int soakMinutes;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         accountFixture = args != null && "account".equals(args.getString("fixture"));
+        if (args != null && "four".equals(args.getString("fixture"))) {
+            String minutes = args.getString("minutes");
+            if ("1".equals(minutes) || "120".equals(minutes)) soakMinutes = Integer.parseInt(minutes);
+        }
         dualFixture = args != null && "dual".equals(args.getString("fixture"));
         start();
     }
@@ -29,10 +34,10 @@ public final class TabletGestureTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if ((!dualFixture && !accountFixture) || !TARGET.equals(getTargetContext().getPackageName())
+            if ((!dualFixture && !accountFixture && soakMinutes == 0) || !TARGET.equals(getTargetContext().getPackageName())
                     || (getTargetContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0
                     || !"ranchu".equals(Build.HARDWARE) || !"x86_64".equals(Build.SUPPORTED_ABIS[0])) {
-                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual or account");
+                throw new IllegalStateException("Requires the x86_64 emulator debug app and -e fixture dual, account or four with -e minutes 1 or 120");
             }
             if (accountFixture) {
                 AccountStoreTest.verify(getTargetContext());
@@ -46,6 +51,13 @@ public final class TabletGestureTest extends Instrumentation {
             activity = startActivitySync(intent);
             waitForIdleSync();
             SystemClock.sleep(2800);
+            if (soakMinutes > 0) {
+                requireFixtureWindow();
+                SoakTest.measure(this, (TabletActivity) activity, soakMinutes);
+                result.putString("stream", "Sampling complete. Check each slot's logged measurements.");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             pair(110, 110);
             mark("solo", 1500);
             pair(110, 110);
