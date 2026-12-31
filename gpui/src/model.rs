@@ -57,13 +57,19 @@ pub enum Overlay {
     Compact,
     Layouts,
     Shrink(usize),
+    #[cfg(test)]
     Place(usize),
-    Replace { room: usize, slot: usize },
+    #[cfg(test)]
+    Replace {
+        room: usize,
+        slot: usize,
+    },
     Quality,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Monitor(crate::monitor::Edit),
     Account(crate::accounts::Edit),
     Chat(crate::chat::Edit),
     Diagnostic(crate::diagnostics::Control),
@@ -86,8 +92,10 @@ pub enum Action {
     Trial(usize),
     Layouts,
     Layout(usize),
+    #[cfg(test)]
     Room(usize),
     Place(usize),
+    #[cfg(test)]
     Replace,
     Select(usize),
     QualityMenu,
@@ -110,6 +118,7 @@ pub struct Preview {
     pub live: Option<usize>,
     pub paused: bool,
     pub zoom: f32,
+    pub fit: crate::monitor::Fit,
     pub comments: bool,
     pub quality: usize,
     pub refreshes: usize,
@@ -122,6 +131,7 @@ impl Preview {
             live: None,
             paused: false,
             zoom: 1.,
+            fit: Default::default(),
             comments: false,
             quality: 1,
             refreshes: 0,
@@ -219,6 +229,7 @@ impl Wall {
         self.page == Page::Follows && self.dock == Dock::Drawer && !self.all_follows
     }
 
+    #[cfg(test)]
     fn place(&mut self, room: usize, slot: usize) {
         self.rotation.touched(slot);
         self.rotation.replaced(slot);
@@ -293,7 +304,8 @@ impl Wall {
                     }
                 }
             }
-            Action::Account(_)
+            Action::Monitor(_)
+            | Action::Account(_)
             | Action::Chat(_)
             | Action::Diagnostic(_)
             | Action::RetrySave
@@ -381,7 +393,11 @@ impl Wall {
                     self.page = Page::Follows;
                 }
             }
+            #[cfg(test)]
             Action::Room(room) => self.overlay = Some(Overlay::Place(room)),
+            #[cfg(not(test))]
+            Action::Place(_) => (),
+            #[cfg(test)]
             Action::Place(slot) => {
                 if let Some(Overlay::Place(room)) = self.overlay {
                     if self.slots[slot].is_some() {
@@ -391,6 +407,7 @@ impl Wall {
                     }
                 }
             }
+            #[cfg(test)]
             Action::Replace => {
                 if let Some(Overlay::Replace { room, slot }) = self.overlay {
                     self.place(room, slot);

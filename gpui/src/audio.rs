@@ -136,7 +136,7 @@ impl Audio {
             self.move_solo(a, b);
         }
     }
-    fn mute_others(&mut self, keep: usize) {
+    pub(crate) fn mute_others(&mut self, keep: usize) {
         for (i, track) in self.tracks.iter_mut().enumerate() {
             if i != keep {
                 track.muted = true;

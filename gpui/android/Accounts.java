@@ -205,12 +205,35 @@ final class Accounts {
                 }),false);
         }
     }
+    private void prefer(long room) {
+        long selected=book.preference(room);
+        String[] options=new String[book.users.size()+1];
+        options[0]="跟随当前互动身份";
+        int checked=selected==0?0:-1;
+        for(int i=0;i<book.users.size();i++){
+            AccountBook.User u=book.users.get(i);
+            options[i+1]=u.name;
+            if(u.id==selected) checked=i+1;
+        }
+        show(new Builder(host).setTitle(checked<0?"原身份已退出，请重新选择":"首选发言身份 · 仅提示")
+            .setSingleChoiceItems(options,checked,(d,i)->{
+                d.dismiss();
+                update(()->book.prefer(store,room,i==0?0:book.users.get(i-1).id));
+            }).setNegativeButton("取消",null));
+    }
     private void compose(JSONObject r) throws Exception {
         if(book.active()==null) { login(); return; }
         long room=r.getLong("room"), source=r.getLong("source");
         int generation=r.getInt("generation");
         if(!host.canPost(source,generation,room)) { info("房间已更改，请重新选择"); return; }
         ChatDrafts.Draft draft=drafts.open(book,room,source,generation);
+        long preferred=book.preference(room);
+        String warning="";
+        if (preferred!=0 && preferred!=book.current) {
+            AccountBook.User other=book.find(preferred);
+            warning=other==null?"首选身份已退出。":"首选身份为 "+other.name+"。";
+            draft.check=true;
+        }
         LinearLayout box=new LinearLayout(host);
         box.setOrientation(LinearLayout.VERTICAL);
         int dp=(int)(16*host.getResources().getDisplayMetrics().density);
@@ -228,7 +251,7 @@ final class Accounts {
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
         box.addView(field);
         CheckBox confirm=new CheckBox(host);
-        confirm.setText("身份或来源已变更，我已重新核对");
+        confirm.setText(warning+"我已核对本次使用的身份和房间");
         if(draft.check) box.addView(confirm);
         TextView status=new TextView(host);
         status.setText("只在点「发送」后提交一次。草稿在本次使用中保留。");
@@ -281,6 +304,7 @@ final class Accounts {
                 case "login": login(); break;
                 case "manage": manage(); break;
                 case "read": readFollows(r.getInt("page")); break;
+                case "prefer": prefer(r.getLong("room")); break;
                 case "compose": compose(r); break;
             }
         } catch (Exception invalid) { info("请重新选择房间或账号"); }

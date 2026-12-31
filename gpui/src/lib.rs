@@ -23,6 +23,8 @@ mod layout;
 #[cfg(any(test, target_os = "android"))]
 mod model;
 #[cfg(any(test, target_os = "android"))]
+mod monitor;
+#[cfg(any(test, target_os = "android"))]
 mod placement;
 #[cfg(any(test, target_os = "android"))]
 mod playback;

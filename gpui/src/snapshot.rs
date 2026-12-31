@@ -20,6 +20,8 @@ struct Entry {
     room: Room,
     quality: usize,
     comments: bool,
+    #[serde(default)]
+    fit: crate::monitor::Fit,
 }
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -47,6 +49,7 @@ impl Wall {
                 },
                 quality: p.quality,
                 comments: p.comments,
+                fit: p.fit,
             })
         });
         let data = Snapshot {
@@ -109,6 +112,7 @@ impl Wall {
                 _ => return Err(invalid()),
             };
             p.comments = e.comments;
+            p.fit = e.fit;
             p.quality = e.quality;
             wall.slots[i] = Some(p);
         }

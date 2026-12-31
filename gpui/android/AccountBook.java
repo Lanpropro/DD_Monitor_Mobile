@@ -33,6 +33,15 @@ final class AccountBook {
     final ArrayList<User> users = new ArrayList<>();
     long current, primary;
     int revision;
+    private final java.util.HashMap<Long,Long> preferred=new java.util.HashMap<>();
+    long preference(long room) { return preferred.getOrDefault(room,0L); }
+    AccountBook prefer(Storage store,long room,long user) throws Exception {
+        if (room<=0 || (user!=0 && find(user)==null)) throw new IOException("Missing identity");
+        AccountBook result=change(b->{},null,0,current,primary);
+        if(user==0) result.preferred.remove(room); else result.preferred.put(room,user);
+        store.save(result);
+        return result;
+    }
     User find(long id) {
         for (User u : users) if (u.id==id) return u;
         return null;
@@ -48,7 +57,9 @@ final class AccountBook {
         JSONArray rows=new JSONArray();
         for (User u:users) rows.put(new JSONObject().put("id",u.id).put("name",u.name)
             .put("session",u.session).put("csrf",u.csrf).put("device",u.device));
-        return new JSONObject().put("version",1).put("current",current).put("primary",primary).put("users",rows);
+        JSONArray rules=new JSONArray();
+        for(Long room:preferred.keySet()) rules.put(new JSONArray().put(room).put(preferred.get(room)));
+        return new JSONObject().put("version",1).put("current",current).put("primary",primary).put("users",rows).put("rules",rules);
     }
     static AccountBook decode(JSONObject d) throws Exception {
         if (d.getInt("version")!=1) throw new IOException("Unknown account file");
@@ -64,6 +75,11 @@ final class AccountBook {
         }
         if ((b.current!=0 && b.active()==null) || (b.primary!=0 && b.find(b.primary)==null))
             throw new IOException("Missing identity");
+        JSONArray rules=d.optJSONArray("rules");
+        if(rules!=null) for(int i=0;i<rules.length();i++) {
+            JSONArray row=rules.getJSONArray(i);
+            b.preferred.put(row.getLong(0),row.getLong(1));
+        }
         return b;
     }
 
@@ -77,6 +93,11 @@ final class AccountBook {
         if ((selected!=0 && next.active()==null) || (shown!=0 && next.find(shown)==null))
             throw new IOException("Missing identity");
         next.revision=revision+(selected!=current || login!=null?1:0);
+        for(Long room:preferred.keySet()){
+            long id=preferred.get(room);
+            // Keep only an unavailable marker after logout, never a reference to the old account.
+            next.preferred.put(room,id==remove?-1L:id);
+        }
         storage.save(next);
         return next;
     }

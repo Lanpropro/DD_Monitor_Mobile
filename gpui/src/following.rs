@@ -21,6 +21,8 @@ pub enum Panel {
     Loading,
     Candidate,
     Details(usize),
+    Monitor(usize),
+    MonitorBatch,
     Place,
     Replace(Target),
     Batch,

@@ -123,6 +123,10 @@ public final class TabletActivity extends NativeActivity {
     public void tabletCommand(String data) {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing()) return;
+            if ("local-hour".equals(data)) {
+                signal(0,0,"local-hour:"+java.time.LocalTime.now().getHour());
+                return;
+            }
             if (data.startsWith("account:")) {
                 if (accounts==null) accounts=new Accounts(this);
                 accounts.command(data.substring(8));

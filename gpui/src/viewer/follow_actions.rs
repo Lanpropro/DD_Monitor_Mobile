@@ -149,6 +149,7 @@ impl Viewer {
     }
     pub(super) fn refresh_next(&mut self) {
         if let Some((token, ids)) = self.follows.next_refresh() {
+            crate::video_bridge::command("local-hour");
             crate::video_bridge::command(&json!({"rooms":ids,"token":token}).to_string())
         }
     }
@@ -261,6 +262,11 @@ impl Viewer {
                     let live = room.as_ref().is_some_and(|r| r.live == Some(true));
                     if room.is_some_and(|r| self.follows.data.refresh(r)) {
                         self.follows.failed.remove(&id);
+                        let c = &self.follows.data;
+                        if let Some(i) = c.index(BILI, id) {
+                            self.monitor
+                                .record(&c.entries[i], c.settings, self.follows.foreground);
+                        }
                         if live && self.follows.original(&self.wall) == Some(id) {
                             self.follows.cancel_target();
                             self.fail_follow("原主播已开播，已保留该画面")
@@ -272,8 +278,17 @@ impl Viewer {
                         }
                     }
                 }
+                self.schedule_notice(cx);
                 self.refresh_next();
                 if self.follows.pending() == 0 {
+                    self.monitor.completed(
+                        self.follows
+                            .data
+                            .entries
+                            .iter()
+                            .filter(|e| e.room.platform == BILI)
+                            .all(|e| self.follows.failed.contains(&e.room.id)),
+                    );
                     // Publish a new order once for the whole pass, never per network reply.
                     if self.follow_press.is_none() {
                         self.refresh_order();
@@ -348,7 +363,11 @@ impl Viewer {
         }
     }
     fn place_here(&mut self, target: Target, id: usize) {
+        let previous = self.wall.generation;
         let result = self.wall.place_live(target, id);
+        if result.is_ok() {
+            self.follows.data.apply_defaults(&mut self.wall, previous)
+        }
         self.placed(result)
     }
     fn choose_room(&mut self, i: usize) {
@@ -407,7 +426,11 @@ impl Viewer {
             }
             Some(Panel::Batch) => {
                 if let Some(plan) = self.follows.plan.take() {
+                    let previous = self.wall.generation;
                     let result = self.wall.commit_plan(&plan);
+                    if result.is_ok() {
+                        self.follows.data.apply_defaults(&mut self.wall, previous)
+                    }
                     self.placed(result)
                 }
             }
@@ -639,6 +662,11 @@ impl Viewer {
                 })
             }
             F::CommitRemove => {
+                for &i in &self.follows.selected {
+                    if let Some(e) = self.follows.data.entries.get(i) {
+                        self.monitor.forget(e.room.id)
+                    }
+                }
                 self.follows.data.remove(&self.follows.selected);
                 self.follows
                     .queued
@@ -653,6 +681,8 @@ impl Viewer {
             }
             F::CommitDelete(i) => {
                 self.follows.data.delete_group(i);
+                self.monitor.scope = 0;
+                self.monitor.page = 0;
                 self.follows.filter();
                 self.close_follow();
                 save = true

@@ -48,6 +48,7 @@ final class VideoSession implements Player.Listener {
     private ExoPlayer player;
     private boolean closed, paused, pagePause, audioOnly, active;
     private float volume, zoom = 1;
+    private String fitMode="Contain";
     private long room;
     long chatRoom;
     private int quality;
@@ -266,6 +267,7 @@ final class VideoSession implements Player.Listener {
         width = item.getInt("w");
         height = item.getInt("h");
         zoom = (float)item.getDouble("zoom");
+        fitMode=item.optString("fit","Contain");
         fit();
         boolean wasPaused = paused;
         boolean wasPagePaused = pagePause;
@@ -322,8 +324,11 @@ final class VideoSession implements Player.Listener {
             clip.setAlpha(0);
             return;
         }
-        int w = Math.max(1, Math.round(zoom * Math.min(width, height * aspect)));
-        int h = Math.max(1, Math.round(zoom * Math.min(height, width / aspect)));
+        boolean cover="Cover".equals(fitMode), stretch="Stretch".equals(fitMode);
+        float imageWidth=stretch?width:cover?Math.max(width,height*aspect):Math.min(width,height*aspect);
+        float imageHeight=stretch?height:cover?Math.max(height,width/aspect):Math.min(height,width/aspect);
+        int w = Math.max(1, Math.round(zoom * imageWidth));
+        int h = Math.max(1, Math.round(zoom * imageHeight));
         FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(width,height);
         bounds.leftMargin = x;
         bounds.topMargin = y;

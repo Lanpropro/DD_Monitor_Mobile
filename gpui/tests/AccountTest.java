@@ -27,7 +27,10 @@ public final class AccountTest {
         AccountBook two=one.change(store,b,0,b.id,a.id);
         check(two.active()==b && two.display()==a && two.users.size()==2);
         check(!two.view().toString().contains("fixture") && !two.view().toString().contains("form-B"));
+        two=two.prefer(store,9876,b.id);
+        check(AccountBook.decode(two.encode()).preference(9876)==b.id);
         AccountBook guest=two.change(book->{},null,b.id,0,a.id);
+        check(guest.preference(9876)==-1 && !guest.encode().toString().contains("fixture-B"));
         check(guest.active()==null && guest.find(b.id)==null && guest.display()==a);
         ChatDrafts drafts=new ChatDrafts();
         ChatDrafts.Draft d=drafts.open(one,9876,100,3);

@@ -2,7 +2,7 @@ use crate::preference;
 use crate::{
     artwork::{icon, picture},
     layout::{cells, Rect},
-    model::{Action, Dock, Overlay, Page, Preview, Wall, DOCKS, QUALITY, ROOMS, TAB_HEIGHT},
+    model::{Action, Dock, Overlay, Page, Preview, Wall, DOCKS, QUALITY, TAB_HEIGHT},
 };
 use ::jni::{jni_sig, jni_str};
 use gpui::{prelude::*, *};
@@ -60,6 +60,7 @@ mod editor;
 mod gestures;
 mod mine;
 mod mixer;
+mod monitor_page;
 use crate::profile::Edit;
 use crate::{audio::AudioAction, gestures::GestureAction, grid::GridAction, snapshot};
 use design::*;
@@ -73,6 +74,8 @@ const PAGES: [(Page, &str, &str); 3] = [
 struct Viewer {
     wall: Wall,
     accounts: crate::accounts::Accounts,
+    monitor: crate::monitor::Monitor,
+    notice_timer: Option<Task<()>>,
     diagnostics: crate::diagnostics::Diagnostics,
     chat: crate::chat::Chat,
     chat_expiry: Option<Task<()>>,
@@ -128,7 +131,11 @@ impl Viewer {
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
                         } else if id == 0 {
-                            if let Some(report) = data.strip_prefix("accounts:") {
+                            if let Some(hour) = data.strip_prefix("local-hour:") {
+                                if let Ok(n) = hour.parse::<u8>() {
+                                    view.monitor.hour = n;
+                                }
+                            } else if let Some(report) = data.strip_prefix("accounts:") {
                                 view.accounts.update(report);
                             } else if let Some(report) = data.strip_prefix("import:") {
                                 view.accounts.preview(report);
@@ -143,9 +150,15 @@ impl Viewer {
                                 }
                             } else if data == "foreground" {
                                 view.follows.foreground = true;
-                                view.refresh_next()
+                                if view.monitor_needed() && view.follows.pending() == 0 {
+                                    view.refresh_follows()
+                                } else {
+                                    view.refresh_next()
+                                }
                             } else if data == "background" {
                                 view.follows.foreground = false;
+                                view.notice_timer = None;
+                                view.monitor.notices.clear();
                             }
                             if data == "cancel" {
                                 view.cancel_gesture();
@@ -191,6 +204,8 @@ impl Viewer {
         let mut view = Self {
             last_output: String::new(),
             accounts: Default::default(),
+            monitor: Default::default(),
+            notice_timer: None,
             diagnostics: Default::default(),
             chat: Self::load_chat(data_dir.as_deref()),
             chat_expiry: None,
@@ -229,9 +244,15 @@ impl Viewer {
             if this
                 .update(cx, |view, cx| {
                     if view.follows.foreground
-                        && (view.wall.page == Page::Follows || view.follows.target.is_some())
+                        && (view.wall.page == Page::Follows
+                            || view.follows.target.is_some()
+                            || view.monitor_needed())
                     {
-                        view.refresh_follows();
+                        if view.monitor.skip > 0 {
+                            view.monitor.skip -= 1;
+                        } else {
+                            view.refresh_follows();
+                        }
                         cx.notify()
                     }
                 })
@@ -241,6 +262,9 @@ impl Viewer {
             }
         })
         .detach();
+        if view.monitor_needed() {
+            view.refresh_follows()
+        }
         view.account_action(crate::accounts::Edit::Load);
         view.wake(cx);
         view
@@ -343,6 +367,11 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Monitor(edit) = action {
+            self.edit_monitor(edit, cx);
+            cx.notify();
+            return;
+        }
         if let Action::Account(edit) = action {
             self.account_action(edit);
             cx.notify();
@@ -386,7 +415,12 @@ impl Viewer {
             if !self.route_follow(action) {
                 self.wall.act(action)
             }
-            if previous != self.wall.page && self.wall.page == Page::Follows {
+            if previous != self.wall.page && self.wall.page == Page::Follows
+                || matches!(
+                    action,
+                    Action::Profile(Edit::Open(crate::profile::Section::Monitor) | Edit::Detail(5))
+                )
+            {
                 self.refresh_follows()
             }
             if action == Action::Orientation {
@@ -1211,34 +1245,15 @@ impl Viewer {
                     ),
                 )
             }
-            Overlay::Place(room) => {
-                let w = (width - 100.).min((height - 180.) * 16. / 9.).min(680.);
-                (
-                    format!("放置「{}」", ROOMS[room].0),
-                    self.miniature(self.wall.preset, w, w * 9. / 16., true, cx),
-                )
-            }
-            Overlay::Replace { .. } | Overlay::Shrink(_) => {
-                let (title, confirm) = match overlay {
-                    Overlay::Replace { room, slot } => (
-                        format!(
-                            "用{}替换{}？",
-                            ROOMS[room].0,
-                            self.room_name(&self.wall.slots[slot].unwrap())
-                        ),
-                        Action::Replace,
-                    ),
-                    Overlay::Shrink(preset) => {
-                        let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
-                            .iter()
-                            .flatten()
-                            .map(|p| self.room_name(p))
-                            .collect::<Vec<_>>()
-                            .join("、");
-                        (format!("布局缩小将关闭 {lost}"), Action::Layout(preset))
-                    }
-                    _ => unreachable!(),
-                };
+            Overlay::Shrink(preset) => {
+                let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
+                    .iter()
+                    .flatten()
+                    .map(|p| self.room_name(p))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                let title = format!("布局缩小将关闭 {lost}");
+                let confirm = Action::Layout(preset);
                 let body = div()
                     .flex()
                     .gap(px(14.))
@@ -1549,6 +1564,12 @@ impl Render for Viewer {
                         cx,
                     ))
                 },
+            )
+            .when(
+                !self.monitor.notices.is_empty()
+                    && self.wall.overlay.is_none()
+                    && self.warning.get().is_none(),
+                |root| root.child(self.notice(w, cx)),
             )
             .when_some(self.warning.get(), |root, message| {
                 root.child(tap(

@@ -99,7 +99,7 @@ impl Wall {
                     "audioOnly":away && self.audio.page == PageMode::AudioOnly,
                     "audible":self.audible(i), "volume":track.volume, "channel":track.channel,
                     "chatInset":if p.comments && self.selected==Some(i) && visible {px(52.+self.tile_top_inset(r.y==0.,visible))}else{0},
-                    "zoom":self.video_zoom(*p),
+                    "zoom":self.video_zoom(*p), "fit":p.fit,
                     "x":px(r.x*w+3.), "y":px(r.y*height+3.),
                     "w":if show {px(r.w*w-6.)} else {0}, "h":if show {px(r.h*height-6.)} else {0},
                 }))

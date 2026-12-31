@@ -262,7 +262,12 @@ impl Viewer {
                     .child(
                         row()
                             .child(b("特别关注", F::Special(i), e.special))
-                            .child(b("置顶", F::Pin(i), e.pinned)),
+                            .child(b("置顶", F::Pin(i), e.pinned))
+                            .child(b(
+                                "主播设置",
+                                F::Open(Panel::Monitor(i)),
+                                e.rule.start || e.rule.end,
+                            )),
                     );
                 if r.platform == crate::following::BILI && r.uid > 0 {
                     body = body.child(tap(
@@ -503,6 +508,45 @@ impl Viewer {
                     ))
                 }
             }
+            Panel::Monitor(i) => {
+                let e = &c.entries[i];
+                title = format!("{} · 主播设置", e.room.name);
+                body = body.child(self.play_rules(Some(i), t, cx));
+                footer = footer
+                    .child(b("主播详情", F::Open(Panel::Details(i)), false))
+                    .child(b("完成", F::Dismiss, true));
+            }
+            Panel::MonitorBatch => {
+                title = format!("批量设置 {} 位主播的提醒", self.monitor.batch.len());
+                body=body.child(div().text_size(px(14.)).text_color(rgb(t.muted)).child("以下名单在打开时已固定。选择下方选项会替换这些主播的提醒设置，播放偏好不受影响。"));
+                for &i in &self.monitor.batch {
+                    let e = &c.entries[i];
+                    body = body.child(
+                        clipped(
+                            format!("{}　·　{}", e.room.name, c.groups[e.folder]),
+                            15.,
+                            t.text,
+                        )
+                        .h(px(30.)),
+                    );
+                }
+                for (name, start, end) in [
+                    ("全关", false, false),
+                    ("仅开播", true, false),
+                    ("仅下播", false, true),
+                    ("开播与下播", true, true),
+                ] {
+                    footer = footer.child(tap(
+                        label(name, 14., t.accent)
+                            .h(px(48.))
+                            .px(px(12.))
+                            .bg(rgb(t.selected))
+                            .rounded(px(10.)),
+                        Action::Monitor(crate::monitor::Edit::Batch(start, end)),
+                        cx,
+                    ));
+                }
+            }
             Panel::ClearHistory => {
                 title = "清空观看历史？".into();
                 body=body.child(div().text_size(px(15.)).text_color(rgb(t.text)).p(px(12.)).child("将清空本地最近观看、经常观看和主播观看次数。保留关注、分组、组合及当前正在播放的房间。"));
@@ -565,6 +609,8 @@ impl Viewer {
             ));
         let scroll = div()
             .id(match p {
+                Panel::Monitor(_) => "monitor-rules",
+                Panel::MonitorBatch => "monitor-batch",
                 Panel::Picker => "follow-picker",
                 Panel::Batch => "batch-list",
                 Panel::Groups | Panel::Move => "group-list",

@@ -422,7 +422,7 @@ impl Viewer {
                     ))
                 }
                 Some(2) => {
-                    body=body.child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
+                    body=body.child(self.play_rules(None,t,cx)).child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
                         .child(note("轻触切换继续播放、仅保留声音或暂停。关注抽屉仍展示直播墙。退到系统后台时暂停。"));
                 }
                 Some(3) => {
@@ -442,6 +442,7 @@ impl Viewer {
                         .child(switch("全部静音",self.wall.audio.silent,Action::Audio(AudioAction::Silence)))
                         .child(note("声音跟随画面决定换位时音量、静音和声道的归属。临时独听只在本次观看生效。"));
                 }
+                Some(5) => body = body.child(self.monitor_page(t, cx)),
                 Some(6) => {
                     body = body.child(switch("浅色外观", p.prefs.light, Action::Profile(Light)));
                     for (d, name, _) in DOCKS {
@@ -735,6 +736,7 @@ impl Viewer {
                     ))
                 }
             }
+            Section::Monitor => body = body.child(self.monitor_page(t, cx)),
             Section::History => body = body.child(self.history_rows(w, t, cx)),
             Section::Sets => {
                 body = body.child(note(

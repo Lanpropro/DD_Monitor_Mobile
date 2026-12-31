@@ -79,6 +79,8 @@ pub struct Entry {
     pub special: bool,
     pub note: String,
     pub visits: u64,
+    #[serde(default)]
+    pub rule: crate::monitor::Rule,
     // Derived only when the record changes. No transliteration on scroll or per keystroke.
     #[serde(skip)]
     search: String,
@@ -159,6 +161,8 @@ pub struct Catalog {
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub history: crate::history::History,
+    #[serde(default)]
+    pub settings: crate::monitor::Settings,
     pub groups: Vec<String>,
     pub view: View,
     pub columns: usize,
@@ -176,6 +180,7 @@ impl Default for Catalog {
             version: 1,
             entries: Vec::new(),
             history: Default::default(),
+            settings: Default::default(),
             groups: vec![DEFAULT_GROUP.to_owned()],
             view: View::Cover,
             columns: 0,
@@ -211,6 +216,7 @@ impl Catalog {
             pinned: false,
             note: String::new(),
             visits: 0,
+            rule: Default::default(),
             search: String::new(),
         };
         entry.reindex();
@@ -365,6 +371,7 @@ impl Catalog {
         let mut names = HashSet::new();
         self.version == 1
             && self.history.valid()
+            && self.settings.valid()
             && self.columns <= 12
             && self
                 .groups
@@ -376,6 +383,7 @@ impl Catalog {
             && !matches!(self.group, Group::Folder(i) if i >= self.groups.len())
             && self.entries.iter().all(|entry| {
                 entry.room.valid()
+                    && entry.rule.play.valid()
                     && entry.folder < self.groups.len()
                     && entry.note.chars().count() <= 80
                     && keys.insert((&entry.room.platform, entry.room.id))
