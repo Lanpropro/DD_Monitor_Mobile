@@ -6,6 +6,7 @@ use crate::{
     rotation::Rotation,
 };
 
+#[cfg(any(test, feature = "developer-tools"))]
 pub const ROOMS: [(&str, &str); 4] = [
     ("海岸放映室", "日落时分 · 灯塔与潮汐"),
     ("夜行电台", "霓虹都市 · 深夜漫游"),
@@ -58,6 +59,7 @@ pub enum Overlay {
     Compact,
     Layouts,
     Shrink(usize),
+    #[cfg(any(test, feature = "developer-tools"))]
     ConfirmTrial(usize),
     #[cfg(test)]
     Place(usize),
@@ -94,6 +96,7 @@ pub enum Action {
     Policy(crate::policy::Edit),
     Back,
     AllFollows,
+    #[cfg(any(test, feature = "developer-tools"))]
     Trial(usize),
     Layouts,
     Layout(usize),
@@ -154,12 +157,12 @@ impl Preview {
 impl Preview {
     pub fn title(&self) -> &'static str {
         match self.live {
-            Some(999 | 23679394) => "B 站 · 999",
-            Some(7777 | 545068) => "B 站 · 7777",
-            Some(55 | 21144080) => "B 站 · 55",
             Some(_) => "B 站直播",
             None if self.missing => "平台不可用",
+            #[cfg(any(test, feature = "developer-tools"))]
             None => ROOMS[self.room].0,
+            #[cfg(not(any(test, feature = "developer-tools")))]
+            None => "空位",
         }
     }
 }
@@ -343,6 +346,7 @@ impl Wall {
             | Action::Diagnostic(_)
             | Action::RetrySave
             | Action::Follow(_) => (),
+            #[cfg(any(test, feature = "developer-tools"))]
             Action::Trial(test) => {
                 if self.slots.iter().any(Option::is_some)
                     && self.overlay != Some(Overlay::ConfirmTrial(test))

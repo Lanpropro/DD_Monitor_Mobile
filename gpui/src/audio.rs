@@ -99,6 +99,7 @@ impl Audio {
     pub fn volume(&self, i: usize) -> u8 {
         self.tracks[i].volume
     }
+    #[cfg(any(test, feature = "developer-tools"))]
     pub fn reset_tracks(&mut self) {
         self.solo = None;
         self.tracks = Self::default().tracks;

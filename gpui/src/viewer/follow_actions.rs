@@ -735,7 +735,9 @@ impl Viewer {
             Action::Back if self.wall.overlay.is_none() && self.follows.target.is_some() => {
                 self.follow_action(F::CancelTarget)
             }
-            Action::Page(_) | Action::Trial(_) => {
+            #[cfg(feature = "developer-tools")]
+            Action::Trial(_) => return self.route_follow(Action::Page(Page::Wall)),
+            Action::Page(_) => {
                 self.follows.cancel_target();
                 self.follows.clear();
                 self.follows.message.clear();

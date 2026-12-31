@@ -21,11 +21,12 @@ impl Viewer {
         let side = (w * 0.25).clamp(212., 360.);
         let width = w - side;
         let mut menu = div().flex().flex_col().w_full();
-        for (i, &(key, title, glyph)) in MENU.iter().enumerate() {
-            if let Some(name) = match i {
-                1 => Some("我的内容"),
-                5 => Some("扩展功能"),
-                7 => Some("更多服务"),
+        for &(key, title, glyph) in MENU {
+            if let Some(name) = match key {
+                Section::History => Some("我的内容"),
+                #[cfg(feature = "developer-tools")]
+                Section::Tools => Some("扩展功能"),
+                Section::Accounts => Some("更多服务"),
                 _ => None,
             } {
                 menu = menu.child(
@@ -46,7 +47,7 @@ impl Viewer {
                 .child(icon(
                     glyph,
                     19.,
-                    if i >= 7 {
+                    if matches!(key, Section::Accounts | Section::Sync | Section::Settings) {
                         if p.prefs.light {
                             0xb93b66
                         } else {
@@ -140,9 +141,14 @@ impl Viewer {
         } else if let Some(i) = p.detail {
             SETTINGS[i]
         } else {
-            MENU.iter()
-                .find(|e| e.0 == p.section)
-                .map_or("控件展示中心", |e| e.1)
+            MENU.iter().find(|e| e.0 == p.section).map_or(
+                if cfg!(feature = "developer-tools") {
+                    "控件展示中心"
+                } else {
+                    "常用功能"
+                },
+                |e| e.1,
+            )
         };
         let mut header = at(side, top, width, 64.)
             .flex()
@@ -564,14 +570,18 @@ impl Viewer {
                         body=body.child(row("开始诊断","仅在本机采样",a(D::Begin)))
                             .child(note("记录播放阶段、格位和系统状态，不记录房间号、账号或弹幕。最多保留最近 2048 条。停止后可预览和另存，退出进程后清空。"));
                     }
-                    body = body.child(row(
-                        "控件展示中心",
-                        "开发版",
-                        Action::Profile(Open(Section::Gallery)),
-                    ))
+                    #[cfg(feature = "developer-tools")]
+                    {
+                        body = body.child(row(
+                            "控件展示中心",
+                            "开发版",
+                            Action::Profile(Open(Section::Gallery)),
+                        ));
+                    }
                 }
                 _ => body = body.child(note("此分类将在对应功能接入后开放设置。")),
             },
+            #[cfg(feature = "developer-tools")]
             Section::Gallery => {
                 let sample = Theme::new(p.bright);
                 body = body
@@ -629,6 +639,7 @@ impl Viewer {
                             .child(label("禁用 · 不写入偏好", 13., sample.muted).h(px(48.))),
                     );
             }
+            #[cfg(feature = "developer-tools")]
             Section::Tools => {
                 body=body.child(note("匿名试播将替换当前预览墙，使用网络流量。首路默认有声，第二路静音。重启会自动恢复试播。"))
                 .child(row("单路试播","B 站 · 999",Action::Trial(1)))
@@ -775,7 +786,9 @@ impl Viewer {
             Section::Monitor => body = body.child(self.monitor_page(t, cx)),
             Section::History => body = body.child(self.history_rows(w, t, cx)),
             Section::Sets => body = body.child(self.combo_list(w, t, cx)),
+            #[cfg(feature = "developer-tools")]
             Section::Store => body = body.child(note("暂无适配此开发版的扩展。")),
+
             Section::Accounts => body = body.child(self.account_panel(t, cx)),
             Section::Sync => body = body.child(self.transfer_panel(t, cx)),
         }

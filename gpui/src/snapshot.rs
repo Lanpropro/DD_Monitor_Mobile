@@ -2,7 +2,7 @@ use crate::{
     audio::Audio,
     gestures::Bindings,
     grid::Layouts,
-    model::{Preview, Wall, QUALITY, ROOMS},
+    model::{Preview, Wall, QUALITY},
     placement::{canonical, valid_id},
     rotation::Rotation,
 };
@@ -109,7 +109,16 @@ impl Wall {
                     missing: true,
                     ..Preview::new(0)
                 },
-                Room::Sample(room) if room < ROOMS.len() && e.quality < QUALITY.len() => {
+                Room::Sample(room) if room < 4 && e.quality < QUALITY.len() => {
+                    if !cfg!(feature = "developer-tools") {
+                        // A previous developer wall can mix sample cells and real rooms.
+                        if wall.selected == Some(i) {
+                            wall.selected = None;
+                        }
+                        wall.rotation.touched(i);
+                        wall.audio.clear(i);
+                        continue;
+                    }
                     Preview::new(room)
                 }
                 Room::Bilibili(id) if (1..=100000).contains(&e.quality) => {
@@ -168,6 +177,42 @@ mod tests {
         audio::{AudioAction as A, Channel},
         model::Action::*,
     };
+    #[test]
+    fn upgrade_skips_only_sample_cells_and_their_pending_state() {
+        let mut wall = Wall::default();
+        wall.act(Trial(0));
+        wall.slots[1] = Some(Preview {
+            live: Some(21144080),
+            quality: 250,
+            ..Preview::new(1)
+        });
+        wall.act(Audio(A::Volume(1, 35)));
+        wall.selected = Some(0);
+        let upgraded = Wall::decode(&wall.encode().unwrap()).unwrap();
+        assert_eq!(
+            upgraded.selected,
+            cfg!(feature = "developer-tools").then_some(0)
+        );
+        assert_eq!(
+            upgraded.slots[2].is_some(),
+            cfg!(feature = "developer-tools")
+        );
+        assert_eq!(upgraded.slots[1].unwrap().live, Some(21144080));
+        assert_eq!(upgraded.audio.volume(1), 35);
+        assert_eq!(upgraded.preset, wall.preset);
+        wall.preset = 2;
+        wall.selected = Some(1);
+        let narrow = Wall::decode(&wall.encode().unwrap()).unwrap();
+        assert_eq!(
+            narrow.rotation.pending(),
+            if cfg!(feature = "developer-tools") {
+                2
+            } else {
+                0
+            }
+        );
+        assert_eq!(narrow.selected, Some(1));
+    }
     #[test]
     fn cold_start_with_empty_waiting_and_playing_cells() {
         let mut w = Wall::default();

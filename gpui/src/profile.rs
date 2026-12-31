@@ -6,11 +6,14 @@ pub enum Section {
     Groups,
     Sets,
     Monitor,
+    #[cfg(feature = "developer-tools")]
     Tools,
+    #[cfg(feature = "developer-tools")]
     Store,
     Accounts,
     Sync,
     Settings,
+    #[cfg(feature = "developer-tools")]
     Gallery,
 }
 pub const MENU: &[(Section, &str, &str)] = &[
@@ -19,7 +22,9 @@ pub const MENU: &[(Section, &str, &str)] = &[
     (Section::Sets, "直播间组合", "layout"),
     (Section::Groups, "主播分组", "folder"),
     (Section::Monitor, "主播监控", "pulse"),
+    #[cfg(feature = "developer-tools")]
     (Section::Tools, "功能中心", "wall"),
+    #[cfg(feature = "developer-tools")]
     (Section::Store, "插件商店", "bag"),
     (Section::Accounts, "账号管理", "person"),
     (Section::Sync, "数据同步", "refresh"),
@@ -53,9 +58,13 @@ pub enum Edit {
     Timeout,
     AutoPicture,
     Reduced,
+    #[cfg(feature = "developer-tools")]
     Sample,
+    #[cfg(feature = "developer-tools")]
     SampleSize,
+    #[cfg(feature = "developer-tools")]
     SampleWidth,
+    #[cfg(feature = "developer-tools")]
     SampleBackground,
 }
 
@@ -90,9 +99,13 @@ pub struct Profile {
     pub detail: Option<usize>,
     pub prefs: Preferences,
     pub draft: Option<Preferences>,
+    #[cfg(feature = "developer-tools")]
     pub sample: bool,
+    #[cfg(feature = "developer-tools")]
     pub large: bool,
+    #[cfg(feature = "developer-tools")]
     pub narrow: bool,
+    #[cfg(feature = "developer-tools")]
     pub bright: bool,
 }
 impl Profile {
@@ -140,9 +153,13 @@ impl Profile {
             }
             Reduced => self.prefs.reduced = !self.prefs.reduced,
             AutoPicture => self.prefs.auto_picture = !self.prefs.auto_picture,
+            #[cfg(feature = "developer-tools")]
             Sample => self.sample = !self.sample,
+            #[cfg(feature = "developer-tools")]
             SampleSize => self.large = !self.large,
+            #[cfg(feature = "developer-tools")]
             SampleWidth => self.narrow = !self.narrow,
+            #[cfg(feature = "developer-tools")]
             SampleBackground => self.bright = !self.bright,
         }
     }
@@ -176,6 +193,16 @@ mod tests {
         p.edit(Edit::Back);
         assert_eq!(p.section, Section::Home);
     }
+    #[test]
+    fn product_menu_keeps_settings_and_accounts_but_gates_developer_pages() {
+        for page in [Section::Accounts, Section::Settings, Section::Home] {
+            assert!(MENU.iter().any(|entry| entry.0 == page));
+        }
+        let has = |name| MENU.iter().any(|entry| entry.1 == name);
+        assert_eq!(has("功能中心"), cfg!(feature = "developer-tools"));
+        assert_eq!(has("插件商店"), cfg!(feature = "developer-tools"));
+    }
+    #[cfg(feature = "developer-tools")]
     #[test]
     fn gallery_controls_do_not_change_preferences() {
         let mut p = Profile::default();

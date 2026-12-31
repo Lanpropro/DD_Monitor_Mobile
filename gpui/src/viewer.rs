@@ -1,6 +1,8 @@
+#[cfg(feature = "developer-tools")]
+use crate::artwork::picture;
 use crate::preference;
 use crate::{
-    artwork::{icon, picture},
+    artwork::icon,
     layout::{cells, Rect},
     model::{Action, Dock, Overlay, Page, Preview, Wall, DOCKS, QUALITY, TAB_HEIGHT},
 };
@@ -95,6 +97,7 @@ struct Viewer {
     last_output: String,
     in_picture: bool,
     data_dir: Option<PathBuf>,
+    #[cfg(feature = "developer-tools")]
     art: [Arc<RenderImage>; 4],
     visible: bool,
     idle: Option<Task<()>>,
@@ -252,6 +255,7 @@ impl Viewer {
             photos: Default::default(),
             wall,
             data_dir,
+            #[cfg(feature = "developer-tools")]
             art: [
                 picture(include_bytes!("../assets/coast.svg")),
                 picture(include_bytes!("../assets/city.svg")),
@@ -509,9 +513,12 @@ impl Viewer {
             }
             if matches!(
                 action,
-                Action::HideControls
-                    | Action::Profile(Edit::Sample | Edit::Light | Edit::Reduced | Edit::Labels)
+                Action::HideControls | Action::Profile(Edit::Light | Edit::Reduced | Edit::Labels)
             ) {
+                self.animate_switch = true;
+            }
+            #[cfg(feature = "developer-tools")]
+            if matches!(action, Action::Profile(Edit::Sample)) {
                 self.animate_switch = true;
             }
             if self.animate_switch
@@ -694,7 +701,7 @@ impl Viewer {
                             } else if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
                                 format!("{used} 路画面   ·   直播墙")
                             } else {
-                                format!("{used} 路画面   ·   演示")
+                                format!("{used} 路画面   ·   待替换")
                             },
                             14.,
                             t.muted,
@@ -842,7 +849,7 @@ impl Viewer {
             .bg(rgba(0x0d111796))
             .child(div().rounded_full().size(px(6.)).bg(rgb(0xfb7299)))
             .child(label(
-                if p.live.is_some() { "B 站" } else { "演示" },
+                if p.live.is_some() { "B 站" } else { "本地" },
                 12.,
                 WHITE,
             ));
@@ -1005,7 +1012,9 @@ impl Viewer {
                             .child(label(hint, 16., MUTED)),
                     );
                 }
-            } else {
+            }
+            #[cfg(feature = "developer-tools")]
+            if p.live.is_none() && !p.missing {
                 let zoom = self.wall.video_zoom(p);
                 let (iw, ih) = (r.w * w - 6., r.h * h - 6.);
                 tile = tile.child(
@@ -1031,6 +1040,7 @@ impl Viewer {
                         .h(px(24.)),
                 );
             }
+            #[cfg(feature = "developer-tools")]
             if p.comments && p.live.is_none() && !p.missing {
                 tile = tile.child(
                     div()
@@ -1107,6 +1117,7 @@ impl Viewer {
                         cx,
                     ));
                 }
+                #[cfg(feature = "developer-tools")]
                 if p.live.is_none() && p.refreshes > 0 {
                     tile = tile.child(
                         div()
@@ -1230,20 +1241,22 @@ impl Viewer {
             .justify_center();
             if place {
                 if let Some(p) = self.wall.slots[i] {
-                    box_ = box_
-                        .when(p.live.is_none() && !p.missing, |b| {
+                    #[cfg(feature = "developer-tools")]
+                    {
+                        box_ = box_.when(p.live.is_none() && !p.missing, |b| {
                             b.child(
                                 img(self.art[p.room].clone())
                                     .absolute()
                                     .size_full()
                                     .object_fit(ObjectFit::Cover),
                             )
-                        })
-                        .child(surface().px(px(10.)).h(px(32.)).child(label(
-                            self.room_name(&p),
-                            14.,
-                            WHITE,
-                        )));
+                        });
+                    }
+                    box_ = box_.child(surface().px(px(10.)).h(px(32.)).child(label(
+                        self.room_name(&p),
+                        14.,
+                        WHITE,
+                    )));
                 } else {
                     box_ = box_.child(label("空位", 15., MUTED));
                 }
@@ -1254,6 +1267,28 @@ impl Viewer {
         grid
     }
 
+    fn confirm_change(&self, confirm: Action, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .gap(px(14.))
+            .child(tap(
+                surface()
+                    .w(px(156.))
+                    .h(px(46.))
+                    .child(label("取消", 16., WHITE)),
+                Action::Dismiss,
+                cx,
+            ))
+            .child(tap(
+                surface()
+                    .w(px(156.))
+                    .h(px(46.))
+                    .bg(rgb(BLUE))
+                    .child(label("确认", 16., WHITE)),
+                confirm,
+                cx,
+            ))
+    }
     fn dialog(&self, overlay: Overlay, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let (title, body) = match overlay {
             Overlay::Combinations => return self.combo_dialog(width, height, cx),
@@ -1384,54 +1419,32 @@ impl Viewer {
                     ),
                 )
             }
-            Overlay::Shrink(_) | Overlay::ConfirmTrial(_) => {
-                let (title, confirm) = match overlay {
-                    Overlay::ConfirmTrial(test) => {
-                        let count = self.wall.slots.iter().flatten().count();
-                        let action = if test == 0 {
-                            "本地演示"
-                        } else {
-                            "匿名试播"
-                        };
-                        (
-                            format!("切换到{action}将替换当前 {count} 路画面"),
-                            Action::Trial(test),
-                        )
-                    }
-                    Overlay::Shrink(preset) => {
-                        let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
-                            .iter()
-                            .flatten()
-                            .map(|p| self.room_name(p))
-                            .collect::<Vec<_>>()
-                            .join("、");
-                        (format!("布局缩小将关闭 {lost}"), Action::Layout(preset))
-                    }
-                    _ => unreachable!(),
-                };
-                let body = div()
-                    .flex()
-                    .gap(px(14.))
-                    .child(tap(
-                        surface()
-                            .w(px(156.))
-                            .h(px(46.))
-                            .child(label("取消", 16., WHITE)),
-                        Action::Dismiss,
-                        cx,
-                    ))
-                    .child(tap(
-                        surface()
-                            .w(px(156.))
-                            .h(px(46.))
-                            .bg(rgb(BLUE))
-                            .child(label("确认", 16., WHITE)),
-                        confirm,
-                        cx,
-                    ));
-
-                (title, body)
+            Overlay::Shrink(preset) => {
+                let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
+                    .iter()
+                    .flatten()
+                    .map(|p| self.room_name(p))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                (
+                    format!("布局缩小将关闭 {lost}"),
+                    self.confirm_change(Action::Layout(preset), cx),
+                )
             }
+            #[cfg(feature = "developer-tools")]
+            Overlay::ConfirmTrial(test) => {
+                let count = self.wall.slots.iter().flatten().count();
+                let action = if test == 0 {
+                    "本地演示"
+                } else {
+                    "匿名试播"
+                };
+                (
+                    format!("切换到{action}将替换当前 {count} 路画面"),
+                    self.confirm_change(Action::Trial(test), cx),
+                )
+            }
+
             Overlay::Compact => {
                 let i = self.wall.selected.unwrap();
                 let room = self.wall.slots[i].unwrap();
@@ -1541,7 +1554,7 @@ impl Viewer {
                     if p.live.is_some() {
                         "实际画质".to_string()
                     } else {
-                        "画质 · 演示".to_string()
+                        "画质".to_string()
                     },
                     body,
                 )

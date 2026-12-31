@@ -1,12 +1,15 @@
 [package]
 name = "ddmonitor-gpui"
-version = "0.8.3"
+version = "0.8.4"
 edition = "2021"
 publish = false
 
 [lib]
 name = "ddmonitor_gpui"
 crate-type = ["cdylib", "rlib"]
+
+[features]
+developer-tools = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -32,7 +35,7 @@ debug = 0
 [profile.dev.package.wgpu-types]
 debug-assertions = false
 
-# The prototype rasterizes the four bundled covers once before its first frame.
+# Icons and opt-in sample artwork use the SVG renderer.
 [profile.dev.package.tiny-skia]
 opt-level = 2
 [profile.dev.package.resvg]
