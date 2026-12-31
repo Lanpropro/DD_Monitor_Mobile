@@ -165,6 +165,8 @@ pub struct Catalog {
     pub settings: crate::monitor::Settings,
     #[serde(default)]
     pub sets: crate::combinations::Library,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<crate::transfer::Person>,
     pub groups: Vec<String>,
     pub view: View,
     pub columns: usize,
@@ -184,6 +186,7 @@ impl Default for Catalog {
             history: Default::default(),
             settings: Default::default(),
             sets: Default::default(),
+            unavailable: Vec::new(),
             groups: vec![DEFAULT_GROUP.to_owned()],
             view: View::Cover,
             columns: 0,
@@ -212,6 +215,11 @@ impl Catalog {
         if let Some(index) = self.index(&room.platform, room.id) {
             return Some((index, false));
         }
+        Some((self.append(room, folder), true))
+    }
+
+    // Bulk imports check all names and keys and build their own index before insertion.
+    pub(crate) fn append(&mut self, room: Room, folder: usize) -> usize {
         let mut entry = Entry {
             room,
             folder,
@@ -224,7 +232,7 @@ impl Catalog {
         };
         entry.reindex();
         self.entries.push(entry);
-        Some((self.entries.len() - 1, true))
+        self.entries.len() - 1
     }
 
     pub fn refresh(&mut self, mut room: Room) -> bool {
@@ -369,13 +377,17 @@ impl Catalog {
         indices
     }
 
-    fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         let mut keys = HashSet::new();
         let mut names = HashSet::new();
         self.version == 1
             && self.history.valid()
             && self.settings.valid()
             && self.sets.valid()
+            && self
+                .unavailable
+                .iter()
+                .all(|p| p.platform != crate::following::BILI && p.valid())
             && self.columns <= 12
             && self
                 .groups

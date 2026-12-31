@@ -109,6 +109,16 @@ impl Play {
         self.volume.is_none_or(|v| v <= 100)
             && self.quality.is_none_or(|q| (1..=100000).contains(&q))
     }
+    pub fn take_field(&mut self, other: Self, field: Field) {
+        match field {
+            Field::Volume => self.volume = other.volume,
+            Field::Muted => self.muted = other.muted,
+            Field::Quality => self.quality = other.quality,
+            Field::Channel => self.channel = other.channel,
+            Field::Comments => self.comments = other.comments,
+            Field::Fit => self.fit = other.fit,
+        }
+    }
     pub fn change(&mut self, field: Field) {
         match field {
             Field::Quality => self.quality = next(self.quality, &[150, 250, 400, 10000, 15000]),

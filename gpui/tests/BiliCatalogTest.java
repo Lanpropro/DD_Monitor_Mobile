@@ -91,6 +91,13 @@ public final class BiliCatalogTest {
             .put("cover", "https://i1.hdslb.com/bfs/live/a.jpg").put("live_time", "2026-01-01 08:00:00");
         JSONObject rows = new JSONObject().put("100", good).put("101", good)
             .put("102", new JSONObject().put("room_id", 102).put("uid", 123));
+        JSONArray keys = new JSONArray().put(7).put(100).put(101).put(102);
+        JSONObject identities = BiliCatalog.identities(keys,rows);
+        check(identities.length() == 2 && identities.getLong("7") == 100 && identities.getLong("100") == 100,
+            "S01 alias and canonical identity, no missing or malformed rooms");
+        JSONObject ambiguous = new JSONObject(rows.toString())
+            .put("105",new JSONObject(good.toString()).put("room_id",105));
+        check(BiliCatalog.identities(keys,ambiguous).getLong("7") == 0,"S01 ambiguous alias");
         JSONArray ids = new JSONArray().put(100).put(101).put(102).put(103);
         JSONObject result = BiliCatalog.batchResult(ids, rows);
         check(result.length() == 1, "missing, mismatched and malformed rows isolated");

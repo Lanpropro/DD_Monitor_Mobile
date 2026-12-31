@@ -38,6 +38,8 @@ mod profile;
 mod rotation;
 #[cfg(any(test, target_os = "android"))]
 mod snapshot;
+#[cfg(any(test, target_os = "android"))]
+mod transfer;
 #[cfg(target_os = "android")]
 mod video_bridge;
 #[cfg(target_os = "android")]

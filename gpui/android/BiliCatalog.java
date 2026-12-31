@@ -91,6 +91,36 @@ final class BiliCatalog {
     }
 
     static JSONObject batch(JSONArray ids) throws Exception {
+        return batchResult(ids, rows(ids));
+    }
+
+    // Desktop exports may contain short room numbers. Ask only when the
+    // user chooses verification and return just the requested ID mapping.
+    void identify(int token, JSONArray ids) {
+        submit(rooms, token, () -> identities(ids, rows(ids)));
+    }
+
+    static JSONObject identities(JSONArray ids, JSONObject rows) throws JSONException {
+        JSONObject pairs = new JSONObject();
+        java.util.Iterator<String> keys = rows.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            JSONObject row = rows.optJSONObject(key);
+            if (row == null || row.optLong("uid") <= 0 || row.optLong("short_id", -1) < 0) continue;
+            long id = row.optLong("room_id"), alias = row.optLong("short_id", 0);
+            if (id <= 0 || id > 999999999999L || !key.equals(Long.toString(id))) continue;
+            for (int i = 0; i < ids.length(); i++) {
+                long raw = ids.getLong(i);
+                if (raw != id && raw != alias) continue;
+                String k = String.valueOf(raw);
+                // Conflicting mappings must not silently redirect a follow.
+                pairs.put(k, pairs.has(k) && pairs.optLong(k) != id ? 0 : id);
+            }
+        }
+        return pairs;
+    }
+
+    private static JSONObject rows(JSONArray ids) throws Exception {
         if (ids.length() == 0 || ids.length() > 50) throw new IOException("Invalid batch");
         StringBuilder path = new StringBuilder("/xlive/web-room/v1/index/getRoomBaseInfo?req_biz=web_room_componet");
         for (int i = 0; i < ids.length(); i++) {
@@ -98,8 +128,7 @@ final class BiliCatalog {
             if (id <= 0 || id > 999999999999L) throw new IOException("Invalid room");
             path.append("&room_ids=").append(id);
         }
-        JSONObject rows = BiliSource.request(path.toString()).getJSONObject("by_room_ids");
-        return batchResult(ids, rows);
+        return BiliSource.request(path.toString()).getJSONObject("by_room_ids");
     }
 
     static JSONObject batchResult(JSONArray ids, JSONObject rows) throws JSONException {

@@ -200,10 +200,11 @@ impl Viewer {
         }
         let body = self.mine_body(width - 48., t, cx);
         let id = SharedString::from(format!(
-            "mine-{:?}-{:?}-{}",
+            "mine-{:?}-{:?}-{}-{:?}",
             p.section,
             p.detail,
-            p.draft.is_some()
+            p.draft.is_some(),
+            self.transfer.scroll_key()
         ));
         let body = at(side + 24., top + 64., width - 48., height - 64.)
             .id(id)
@@ -425,6 +426,7 @@ impl Viewer {
                         Action::Profile(Open(Section::History)),
                     ))
                 }
+                Some(1) => body = body.child(self.transfer_panel(t, cx)),
                 Some(2) => {
                     body=body.child(self.play_rules(None,t,cx)).child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
                         .child(note("轻触切换继续播放、仅保留声音或暂停。关注抽屉仍展示直播墙。退到系统后台时暂停。"));
@@ -748,7 +750,7 @@ impl Viewer {
             Section::Sets => body = body.child(self.combo_list(w, t, cx)),
             Section::Store => body = body.child(note("暂无适配此开发版的扩展。")),
             Section::Accounts => body = body.child(self.account_panel(t, cx)),
-            _ => body = body.child(note("暂无本地数据，此功能尚未接入。")),
+            Section::Sync => body = body.child(self.transfer_panel(t, cx)),
         }
         body
     }

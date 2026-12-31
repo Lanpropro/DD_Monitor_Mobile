@@ -391,8 +391,16 @@ impl Layouts {
             return None;
         }
         for i in 0..self.len() {
-            if self.freeze(i) == *geometry
-                && other.is_none_or(|v| self.pair(i).is_some_and(|j| self.freeze(j) == *v))
+            let matches = |id: usize, value: &Frozen| {
+                let entry = &self.entries[id];
+                entry.grid == value.grid
+                    && entry.locked == value.locked
+                    && entry.portrait == value.portrait
+                    && (entry.name == value.name
+                        || id >= PRESETS.len() && entry.name == value.layout(None).name)
+            };
+            if matches(i, geometry)
+                && other.is_none_or(|v| self.pair(i).is_some_and(|j| matches(j, v)))
             {
                 return Some(i);
             }

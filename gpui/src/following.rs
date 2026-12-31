@@ -83,6 +83,7 @@ pub enum Request {
     Lookup(usize, bool),
     Refresh(Vec<usize>),
     History(usize),
+    VerifyImport(Vec<usize>),
 }
 #[derive(Default)]
 pub struct Following {

@@ -8,6 +8,12 @@
 
 回归时使用关机的独立 x86_64 测试平板，以免影响正常使用中的设备。将 `ANDROID_AVD_HOME` 指向测试目录，执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File gpui/tests/launch-tablet.ps1 -Apk "<APK 路径>" -AvdName DDMonitor_LaunchTest_API36`。脚本通过无交互输入的根入口启动，在系统报告应用恢复后按 Home，再次启动并核对设备和前台。完成后关闭该测试平板。
 
+## 0.6 至 0.8 日常操作
+
+- 游客可以观看。轻触画面下方的「弹」切换滚动弹幕，长按调整浮窗与过滤。账号只用于主动选择的互动，见[账号与身份](../docs/features/accounts.md)。
+- 在「我的」查看历史、分组、主播监控和直播间组合。将当前墙保存为组合后，可以先预览将被移出的房间，再应用。详见[组合](../docs/features/combinations.md)。
+- 「我的 → 数据同步」可导入桌面版 v1 或移动版 v1，也可分项导出移动备份。备份不加密，请在可信位置保存。导入前检查新增、保留、冲突和跳过项，默认不覆盖已关注主播的个人设置。参见[文件迁移范围](../docs/architecture/synchronization.md)和[分项验收](../docs/testing/acceptance.md)。
+
 ## 0.5 本地关注验收
 
 1. **F01**　打开「关注 → 添加关注」，输入公开房号，如 `55`，核对头像和昵称，选择分组后确认。再次输入相应规范房号的直链，应定位原记录并保留分组。用卡片右上角的「•••」设置备注和特别关注。切换大卡片、紧凑、头像和列表，试搜昵称、拼音、首字母或备注。验证状态、分组、排序、信息量和列数，返回后检查浏览位置。
@@ -57,7 +63,7 @@
 - 左侧游客资料与分组菜单，右侧常用功能和设置详情。点编辑可调整三个演示模块的显示和顺序，取消不写入。
 - 「功能中心 → 控件展示中心」用本机样例检查小宽度、放大字号、深浅背景和开关。样例不更改个人偏好。
 - 「设置 → 外观与导航」支持切换深浅色、三种导航、交换前两项、显示文字、自动收起及 5/10/15 秒。「手势与触觉」可减少动效。
-- 当前仅实现阶段内入口。历史、组合、账号、同步和插件尚无真实数据。后续继续验证窄屏滚动、系统字体及辅助功能。
+- 历史、组合、主播监控、账号与文件迁移已接入。插件商店与设备配对尚未实现。后续继续验证窄屏滚动、系统字体及辅助功能。
 
 ## 设计依据
 
@@ -92,6 +98,8 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 轻触本路的「弹」，长按进入浮窗和过滤设置。滚动和浮窗可独立打开，见[弹幕交互和实测范围](../docs/features/danmaku.md)。连接状态不会改变播放器或声音。真实房间不显示示例消息。
 
 ## 工程边界
+
+- `transfer.rs` 校验移动文件，`transfer/desktop.rs` 转换桌面格式，`transfer/merge.rs` 计算逐项差异，`transfer/transaction.rs` 处理提交与中断恢复，`viewer/transfer_panel.rs` 管理预览与确认。系统文件选择、限长复制与清理由 `LocalDocuments.java` 衔接。
 
 - `BiliChat.java` 维护公开弹幕连接，`BiliPackets.java` 解包并提取文字事件，`RoomChat.java`、`ChatFilter.java` 和 `CommentLayer.java` 处理订阅、过滤和格内绘制。`chat.rs` 与 `viewer/chat_panel.rs` 管理浮窗、样式和交互。
 

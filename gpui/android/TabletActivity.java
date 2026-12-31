@@ -132,6 +132,10 @@ public final class TabletActivity extends NativeActivity {
                 accounts.command(data.substring(8));
                 return;
             }
+            if ("backup:open".equals(data) || "backup:save".equals(data)) {
+                documents.backup("backup:open".equals(data));
+                return;
+            }
             if (data.startsWith("diagnostic:")) {
                 diagnostics.command(data.substring(11));
                 return;
@@ -152,6 +156,7 @@ public final class TabletActivity extends NativeActivity {
                 int token = request.getInt("token");
                 if (request.has("room")) catalog.resolve(token, request.getLong("room"));
                 else if (request.has("rooms")) catalog.refresh(token, request.getJSONArray("rooms"));
+                else if (request.has("identities")) catalog.identify(token, request.getJSONArray("identities"));
                 else if (request.has("url")) catalog.image(token, request.getString("url"), request.getBoolean("avatar"));
                 else TabletControls.prompt(this, token, request);
             } catch (org.json.JSONException invalid) {

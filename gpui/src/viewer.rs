@@ -62,6 +62,7 @@ mod gestures;
 mod mine;
 mod mixer;
 mod monitor_page;
+mod transfer_panel;
 use crate::profile::Edit;
 use crate::{audio::AudioAction, gestures::GestureAction, grid::GridAction, snapshot};
 use design::*;
@@ -74,6 +75,7 @@ const PAGES: [(Page, &str, &str); 3] = [
 
 struct Viewer {
     wall: Wall,
+    transfer: transfer_panel::Transfer,
     combos: crate::combinations::Editor,
     accounts: crate::accounts::Accounts,
     monitor: crate::monitor::Monitor,
@@ -109,6 +111,17 @@ impl Viewer {
     fn new(data_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let mut warning = None;
         let mut wall = Wall::default();
+        let data_dir = data_dir.filter(|dir| {
+            if crate::transfer::transaction::recover(dir).is_err() {
+                warning = Some("备份恢复未完成，已暂停本机读写。请清理空间后重启");
+                false
+            } else {
+                for name in ["transfer-in.tmp", "transfer-out.tmp"] {
+                    let _ = std::fs::remove_file(dir.join(name));
+                }
+                true
+            }
+        });
         if let Some(dir) = &data_dir {
             wall = snapshot::load(dir).unwrap_or_else(|_| {
                 warning = Some("上次的直播墙无法读取，已保留原文件");
@@ -141,6 +154,8 @@ impl Viewer {
                                 view.accounts.update(report);
                             } else if let Some(report) = data.strip_prefix("import:") {
                                 view.accounts.preview(report);
+                            } else if let Some(result) = data.strip_prefix("transfer:") {
+                                view.transfer_response(result, cx);
                             } else if let Some(report) = data.strip_prefix("diagnostics:") {
                                 view.diagnostics.update(report);
                             } else if generation == combo_panel::INPUT {
@@ -154,6 +169,7 @@ impl Viewer {
                                 }
                             } else if data == "foreground" {
                                 view.follows.foreground = true;
+                                view.verify_next();
                                 if view.monitor_needed() && view.follows.pending() == 0 {
                                     view.refresh_follows()
                                 } else {
@@ -208,6 +224,7 @@ impl Viewer {
         let mut view = Self {
             last_output: String::new(),
             accounts: Default::default(),
+            transfer: Default::default(),
             combos: Default::default(),
             monitor: Default::default(),
             notice_timer: None,
@@ -372,6 +389,24 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if let Action::Transfer(edit) = action {
+            self.edit_transfer(edit, cx);
+            return;
+        }
+        if self.transfer.open() && self.wall.page == Page::Mine && self.wall.overlay.is_none() {
+            if self.transfer.busy_file()
+                && matches!(action, Action::Back | Action::Page(_) | Action::Profile(_))
+            {
+                return;
+            }
+            if action == Action::Back {
+                self.edit_transfer(crate::transfer::Edit::Back, cx);
+                return;
+            }
+            if matches!(action, Action::Profile(_) | Action::Page(_)) {
+                self.transfer = Default::default();
+            }
+        }
         if let Action::Combination(edit) = action {
             self.edit_combo(edit, cx);
             return;

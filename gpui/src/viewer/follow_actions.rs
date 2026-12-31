@@ -345,6 +345,7 @@ impl Viewer {
                 self.follows.candidate = Some(room);
                 self.show_follow(Panel::Candidate)
             }
+            Request::VerifyImport(ids) => self.import_ids(token, ids, data),
             Request::Text(_) => unreachable!(),
         }
     }

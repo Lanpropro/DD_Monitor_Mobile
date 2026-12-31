@@ -70,6 +70,7 @@ pub enum Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Transfer(crate::transfer::Edit),
     Combination(crate::combinations::Edit),
     Monitor(crate::monitor::Edit),
     Account(crate::accounts::Edit),
@@ -310,7 +311,8 @@ impl Wall {
                     }
                 }
             }
-            Action::Combination(_)
+            Action::Transfer(_)
+            | Action::Combination(_)
             | Action::Monitor(_)
             | Action::Account(_)
             | Action::Chat(_)
