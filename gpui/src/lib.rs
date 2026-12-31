@@ -1,6 +1,12 @@
 #[cfg(target_os = "android")]
 mod artwork;
 #[cfg(any(test, target_os = "android"))]
+mod audio;
+#[cfg(any(test, target_os = "android"))]
+mod gestures;
+#[cfg(any(test, target_os = "android"))]
+mod grid;
+#[cfg(any(test, target_os = "android"))]
 mod layout;
 #[cfg(any(test, target_os = "android"))]
 mod model;
@@ -10,6 +16,10 @@ mod playback;
 mod preference;
 #[cfg(any(test, target_os = "android"))]
 mod profile;
+#[cfg(any(test, target_os = "android"))]
+mod rotation;
+#[cfg(any(test, target_os = "android"))]
+mod snapshot;
 #[cfg(target_os = "android")]
 mod video_bridge;
 #[cfg(target_os = "android")]

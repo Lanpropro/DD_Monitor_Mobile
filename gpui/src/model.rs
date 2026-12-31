@@ -1,6 +1,9 @@
 use crate::{
-    layout::cells,
+    audio::{Audio, AudioAction},
+    gestures::{Bindings, GestureAction},
+    grid::{GridAction, Layouts},
     profile::{Edit, Profile, Section},
+    rotation::Rotation,
 };
 
 pub const ROOMS: [(&str, &str); 4] = [
@@ -46,6 +49,11 @@ pub enum Page {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Overlay {
+    Mixer,
+    Editor,
+    Gestures,
+    Parked,
+    Compact,
     Layouts,
     Shrink(usize),
     Place(usize),
@@ -55,6 +63,16 @@ pub enum Overlay {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Audio(AudioAction),
+    Gesture(GestureAction),
+    Grid(GridAction),
+    Orientation,
+    Grace,
+    Lock,
+    Parked,
+    Compact,
+    Forget(usize),
+    RetrySave,
     Page(Page),
     Style(Dock),
     Profile(Edit),
@@ -85,19 +103,19 @@ pub struct Preview {
     pub room: usize,
     pub live: Option<usize>,
     pub paused: bool,
-    pub audible: bool,
+    pub zoom: f32,
     pub comments: bool,
     pub quality: usize,
     pub refreshes: usize,
 }
 
 impl Preview {
-    fn new(room: usize) -> Self {
+    pub(crate) fn new(room: usize) -> Self {
         Self {
             room,
             live: None,
             paused: false,
-            audible: false,
+            zoom: 1.,
             comments: false,
             quality: 1,
             refreshes: 0,
@@ -109,6 +127,7 @@ impl Preview {
     pub fn title(&self) -> &'static str {
         match self.live {
             Some(999) => "B 站 · 999",
+            Some(7777) => "B 站 · 7777",
             Some(_) => "B 站 · 55",
             None => ROOMS[self.room].0,
         }
@@ -116,15 +135,18 @@ impl Preview {
 }
 pub struct Wall {
     pub status: [crate::playback::Status; 2],
-    generation: usize,
+    pub(crate) generation: usize,
     pub page: Page,
     pub profile: Profile,
     pub all_follows: bool,
     pub dock: Dock,
     pub overlay: Option<Overlay>,
     pub preset: usize,
-    pub split: f32,
-    pub slots: [Option<Preview>; 9],
+    pub layouts: Layouts,
+    pub rotation: Rotation,
+    pub audio: Audio,
+    pub bindings: Bindings,
+    pub slots: [Option<Preview>; 16],
     pub selected: Option<usize>,
     pub fullscreen: bool,
     pub auto_hide: bool,
@@ -132,11 +154,6 @@ pub struct Wall {
 
 impl Default for Wall {
     fn default() -> Self {
-        let mut slots = [None; 9];
-        for (i, slot) in slots.iter_mut().take(ROOMS.len()).enumerate() {
-            *slot = Some(Preview::new(i));
-        }
-        slots[0].as_mut().unwrap().audible = true;
         Self {
             page: Page::Wall,
             generation: 0,
@@ -146,9 +163,12 @@ impl Default for Wall {
             overlay: None,
             dock: Dock::Bar,
             preset: 3,
-            split: 0.5,
-            slots,
-            selected: Some(0),
+            layouts: Default::default(),
+            rotation: Default::default(),
+            audio: Default::default(),
+            bindings: Default::default(),
+            slots: [None; 16],
+            selected: None,
             fullscreen: false,
             auto_hide: true,
         }
@@ -157,13 +177,10 @@ impl Default for Wall {
 
 impl Wall {
     pub fn rectangles(&self, preset: usize) -> Vec<crate::layout::Rect> {
-        let mut r = cells(preset);
-        if preset == 2 {
-            r[0].w = self.split;
-            r[1].x = self.split;
-            r[1].w = 1. - self.split;
-        }
-        r
+        self.layouts.cells(preset)
+    }
+    pub fn capacity(&self) -> usize {
+        self.rectangles(self.preset).len()
     }
     pub fn content_height(&self, h: f32, visible: bool) -> f32 {
         if visible && self.dock == Dock::Bar && !self.fullscreen {
@@ -196,6 +213,11 @@ impl Wall {
     }
 
     fn place(&mut self, room: usize, slot: usize) {
+        self.rotation.touched(slot);
+        self.rotation.replaced(slot);
+        if self.slots[slot].is_some() {
+            self.audio.clear(slot);
+        }
         self.slots[slot] = Some(Preview::new(room));
         self.selected = Some(slot);
         self.page = Page::Wall;
@@ -203,28 +225,85 @@ impl Wall {
     }
 
     pub fn swap(&mut self, from: usize, to: usize) {
-        if self.slots[from].is_some() && !self.fullscreen {
+        if from < self.capacity()
+            && to < self.capacity()
+            && from != to
+            && self.slots[from].is_some()
+            && !self.fullscreen
+        {
+            self.rotation.touched(from);
+            self.rotation.touched(to);
+            self.rotation.moved(from, to);
+            self.audio.swap(from, to);
             self.slots.swap(from, to);
             self.selected = Some(to);
         }
     }
 
     pub fn act(&mut self, action: Action) {
+        if self.overlay == Some(Overlay::Compact) && action != Action::Stay {
+            self.overlay = None;
+            if action == Action::Back {
+                return;
+            }
+        }
         match action {
-            Action::Trial(count) => {
-                self.slots = [None; 9];
+            Action::Audio(a) => {
+                if a == AudioAction::Open {
+                    self.overlay = Some(Overlay::Mixer)
+                } else {
+                    self.audio.apply(a, self.selected)
+                }
+            }
+            Action::Gesture(a) => {
+                self.bindings.act(a, self.fullscreen);
+                self.overlay = Some(Overlay::Gestures);
+            }
+            Action::Grid(a) => {
+                if a != GridAction::Open && self.layouts.draft.is_none() {
+                    return;
+                }
+                self.overlay = Some(if self.layouts.edit(self.preset, a).is_some() {
+                    Overlay::Layouts
+                } else {
+                    Overlay::Editor
+                });
+            }
+            Action::Orientation => self.rotation.locked = !self.rotation.locked,
+            Action::Lock => self.layouts.toggle_lock(self.preset),
+            Action::Grace => self.rotation.change_grace(),
+            Action::Parked => self.overlay = Some(Overlay::Parked),
+            Action::Compact => {
+                if self.selected.is_some() {
+                    self.overlay = Some(Overlay::Compact)
+                }
+            }
+            Action::Forget(i) => {
+                if i >= self.capacity() && i < self.slots.len() {
+                    self.forget(i);
+                    if self.rotation.pending() == 0 {
+                        self.overlay = None
+                    }
+                }
+            }
+            Action::RetrySave => (),
+            Action::Trial(test) => {
+                let count = test.min(2);
+                self.slots = [None; 16];
+                self.audio.reset_tracks();
+                self.rotation.clear_pending();
                 self.status = Default::default();
                 self.preset = match count {
                     1 => 0,
                     2 => 2,
                     _ => 3,
                 };
+                self.rotation.remember(self.preset, false);
                 for i in 0..if count == 0 { 4 } else { count } {
                     let mut p = Preview::new(i);
-                    p.audible = i == 0;
                     if count > 0 {
                         self.generation += 1;
-                        p.live = Some([999, 55][i]);
+                        p.live = Some([if test == 3 { 7777 } else { 999 }, 55][i]);
                         p.quality = 250;
                         p.refreshes = self.generation;
                     }
@@ -265,15 +344,20 @@ impl Wall {
             }
             Action::Layouts => self.overlay = Some(Overlay::Layouts),
             Action::Layout(preset) => {
-                let n = cells(preset).len();
-                if self.slots[n..].iter().flatten().any(|p| p.live.is_some())
+                let n = self.rectangles(preset).len();
+                if self.slots[n..].iter().any(Option::is_some)
                     && self.overlay != Some(Overlay::Shrink(preset))
                 {
                     self.overlay = Some(Overlay::Shrink(preset));
                     return;
                 }
+                self.expire(std::time::Instant::now());
+                self.restore_visible(n);
+                self.rotation.clear_pending();
+                self.rotation.remember(preset, true);
                 self.preset = preset;
                 self.slots[n..].fill(None);
+                self.audio.truncate(n);
                 if self.selected.is_some_and(|i| i >= n) {
                     self.selected = self.slots.iter().position(Option::is_some);
                 }
@@ -316,13 +400,7 @@ impl Wall {
                 }
                 match control {
                     Action::Pause => p.paused = !p.paused,
-                    Action::Sound => {
-                        let enable = !p.audible;
-                        for preview in self.slots.iter_mut().flatten() {
-                            preview.audible = false;
-                        }
-                        self.slots[i].as_mut().unwrap().audible = enable;
-                    }
+                    Action::Sound => self.audio.apply(AudioAction::Mute(i), self.selected),
                     Action::QualityMenu => self.overlay = Some(Overlay::Quality),
                     Action::Quality(q) => {
                         p.quality = q;
@@ -336,7 +414,8 @@ impl Wall {
                     Action::Comments => p.comments = !p.comments,
                     Action::Fullscreen => self.fullscreen = !self.fullscreen,
                     Action::Remove => {
-                        self.slots[i] = None;
+                        self.rotation.touched(i);
+                        self.forget(i);
                         self.selected = None;
                         self.fullscreen = false;
                     }
@@ -353,14 +432,31 @@ mod tests {
     use Action::*;
 
     #[test]
+    fn compact_controls_are_scoped_to_the_selected_tile() {
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        w.act(Select(1));
+        w.act(Compact);
+        w.act(Pause);
+        assert_eq!(w.overlay, None);
+        assert!(!w.slots[0].unwrap().paused && w.slots[1].unwrap().paused);
+        w.act(Compact);
+        w.act(Back);
+        assert_eq!(w.overlay, None);
+        w.act(Compact);
+        w.act(Remove);
+        assert_eq!((w.overlay, w.selected), (None, None));
+    }
+    #[test]
     fn switching_quality_and_dragging_preserve_the_other_preview() {
         let mut w = Wall::default();
+        w.act(Trial(0));
         let other = w.slots[1];
         for action in [Pause, Comments, QualityMenu, Quality(0), Refresh] {
             w.act(action);
         }
         let a = w.slots[0].unwrap();
-        assert!(a.paused && a.comments && a.audible);
+        assert!(a.paused && a.comments && w.audible(0));
         assert_eq!((QUALITY[a.quality], a.refreshes), ("原画", 1));
         w.swap(0, 1);
         assert_eq!(
@@ -369,12 +465,13 @@ mod tests {
         );
         w.act(Select(0));
         w.act(Sound);
-        assert!(w.slots[0].unwrap().audible && !w.slots[1].unwrap().audible);
+        assert!(w.audible(0) && !w.audible(1));
     }
 
     #[test]
     fn empty_slot_follows_and_replacement_require_separate_taps() {
         let mut w = Wall::default();
+        w.act(Trial(0));
         w.act(Layouts);
         w.act(Layout(5));
         w.act(Select(8));
@@ -395,6 +492,8 @@ mod tests {
         w.swap(8, 6);
         assert!(w.slots[8].is_none());
         w.act(Layout(0));
+        assert_eq!(w.overlay, Some(Overlay::Shrink(0)));
+        w.act(Layout(0));
         assert!(w.slots[1..].iter().all(Option::is_none));
         assert_eq!(w.selected, Some(0));
     }
@@ -402,6 +501,7 @@ mod tests {
     #[test]
     fn only_a_visible_toolbar_reserves_wall_space() {
         let mut w = Wall::default();
+        w.act(Trial(0));
         assert_eq!(w.dock, Dock::Bar);
         assert_eq!(w.content_height(800., true), 709.);
         assert_eq!(w.content_height(800., false), 800.);
@@ -415,6 +515,7 @@ mod tests {
     #[test]
     fn dock_switch_preserves_the_wall_and_drawer_toggles_in_place() {
         let mut w = Wall::default();
+        w.act(Trial(0));
         let before = w.slots;
         assert_eq!(
             DOCKS.map(|entry| entry.0),
@@ -438,6 +539,7 @@ mod tests {
     fn top_tabs_keep_the_wall_and_selection_across_rapid_page_changes() {
         use super::Page::{Follows, Mine, Wall as Live};
         let mut w = Wall::default();
+        w.act(Trial(0));
         for action in [Layout(5), Select(2), Pause, Sound, Comments, Quality(0)] {
             w.act(action);
         }
@@ -475,6 +577,7 @@ mod tests {
     #[test]
     fn dragging_skips_visible_page_tabs_and_layout_button_but_keeps_the_bottom_row() {
         let mut w = Wall::default();
+        w.act(Trial(0));
         w.act(Style(Dock::Tabs));
         for (x, y) in [(484., 26.), (40., 737.)] {
             assert!(w.tabs_cover_point(x, y, 800., true));
@@ -489,6 +592,7 @@ mod tests {
     #[test]
     fn remove_in_fullscreen_and_restore_settings() {
         let mut w = Wall::default();
+        w.act(Trial(0));
         w.act(Fullscreen);
         w.act(Remove);
         assert!(!w.fullscreen && w.selected.is_none() && w.slots[0].is_none());

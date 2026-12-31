@@ -29,12 +29,32 @@ pub extern "system" fn Java_io_github_lanpropro_ddmonitor_gpui_TabletActivity_si
 }
 
 pub fn apply(snapshot: &str) -> Result<(), String> {
+    send(snapshot, false)
+}
+
+pub fn command(value: &str) {
+    if let Err(e) = send(value, true) {
+        log::warn!("Tablet controls: {e}");
+    }
+}
+
+pub fn brightness(value: f32) {
+    if value.is_finite() {
+        command(&format!("brightness:{value}"))
+    }
+}
+
+fn send(snapshot: &str, controls: bool) -> Result<(), String> {
     jni::with_env(|env| {
         let activity = jni::activity(env)?;
         let data = env.new_string(snapshot).map_err(|e| e.to_string())?;
         let result = env.call_method(
             &activity,
-            jni_str!("updateWall"),
+            if controls {
+                jni_str!("tabletCommand")
+            } else {
+                jni_str!("updateWall")
+            },
             jni_sig!("(Ljava/lang/String;)V"),
             &[JValue::Object(&data)],
         );

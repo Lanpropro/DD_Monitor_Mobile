@@ -1,6 +1,13 @@
 package io.github.lanpropro.ddmonitor.gpui;
 
 import android.app.NativeActivity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.ColorDrawable;
@@ -23,8 +30,76 @@ public final class TabletActivity extends NativeActivity {
     private boolean active;
     static native void signal(int id, int generation, String status);
 
+    private AudioManager audio;
+    private AudioFocusRequest focus;
+    private boolean requested, granted;
+    private final BroadcastReceiver unplugged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()) && requested) {
+                silence();
+            }
+        }
+    };
+
+    // The wall owns one focus request. Individual players must not steal it from one another.
+    private void abandon() {
+        if (requested) audio.abandonAudioFocusRequest(focus);
+        requested = granted = false;
+    }
+
+    private void output() {
+        for (VideoSession s : sessions.values()) s.allowSound(active && granted);
+    }
+
+    private void silence() {
+        abandon();
+        output();
+        signal(0,0,"silence");
+    }
+
+    private void focusChanged(int change) {
+        if (!requested) return;
+        Log.i(TAG,"audio focus="+change);
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            silence();
+        } else {
+            granted = change == AudioManager.AUDIOFOCUS_GAIN;
+            output();
+        }
+    }
+
+    void syncSound() {
+        boolean needed = false;
+        for (VideoSession s : sessions.values()) needed |= s.wantsAudio();
+        if (!active || !needed) {
+            abandon();
+        } else if (!requested) {
+            int result = audio.requestAudioFocus(focus);
+            Log.i(TAG,"audio request="+result);
+            if (result == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+                silence();
+                return;
+            }
+            requested = true;
+            granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        }
+        output();
+    }
+
+    public void tabletCommand(String data) {
+        runOnUiThread(() -> TabletControls.apply(this, data));
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        audio = getSystemService(AudioManager.class);
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+            .setAcceptsDelayedFocusGain(true)
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener(this::focusChanged).build();
         getWindow().setBackgroundDrawable(new ColorDrawable(0));
         getWindow().setFormat(PixelFormat.TRANSLUCENT);
         getWindow().getDecorView().post(this::attachVideos);
@@ -84,6 +159,7 @@ public final class TabletActivity extends NativeActivity {
                     sessions.remove(s.id);
                     s.release();
                 }
+                syncSound();
                 getWindow().getDecorView().setKeepScreenOn(active && !sessions.isEmpty());
             } catch (Exception e) {
                 Log.e(TAG,"Wall update failed: "+e.getClass().getSimpleName());
@@ -92,20 +168,28 @@ public final class TabletActivity extends NativeActivity {
     }
 
     @Override protected void onPause() {
+        signal(0, 0, "cancel");
         active = false;
         for(VideoSession s:sessions.values()) s.foreground(false);
+        syncSound();
+        unregisterReceiver(unplugged);
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged,filter,RECEIVER_NOT_EXPORTED);
+        else registerReceiver(unplugged,filter);
         active = true;
         for(VideoSession s:sessions.values()) s.resumeOutput();
+        syncSound();
     }
 
     @Override protected void onDestroy() {
         for(VideoSession s:sessions.values()) s.release();
         sessions.clear();
+        abandon();
         resolver.shutdownNow();
         if (videos != null) getWindowManager().removeViewImmediate(videos);
         super.onDestroy();

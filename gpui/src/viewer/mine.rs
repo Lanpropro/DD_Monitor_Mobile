@@ -266,6 +266,26 @@ impl Viewer {
                         body = body.child(row(name, info, Action::Profile(Detail(i))));
                     }
                 }
+                Some(2) => {
+                    body=body.child(row("切换到其他页面",self.wall.audio.page.label(),Action::Audio(AudioAction::NextPage)))
+                        .child(note("轻触切换继续播放、仅保留声音或暂停。关注抽屉仍展示直播墙。退到系统后台时暂停。"));
+                }
+                Some(3) => {
+                    let rotation = &self.wall.rotation;
+                    body=body.child(switch("锁定当前方向",rotation.locked,Action::Orientation))
+                        .child(row("旋转后保留超出画面",&format!("{} 秒",rotation.grace),Action::Grace))
+                        .child(switch("锁定当前布局比例",self.wall.layouts.locked(self.wall.preset),Action::Lock))
+                        .child(row("编辑布局与方向配对",self.wall.layouts.name(self.wall.preset),Action::Grid(GridAction::Open)))
+                        .child(switch("声音跟随画面",self.wall.audio.follow,Action::Audio(AudioAction::Follow)))
+                        .child(note("自动旋转时暂存放不下的房间，超时关闭。手动缩小布局需要确认。锁定比例后仍可长按画面换位。"));
+                }
+                Some(4) => {
+                    body=body.child(row("混音面板","音量、静音与声道",Action::Audio(AudioAction::Open)))
+                        .child(switch("独占声音",self.wall.audio.exclusive,Action::Audio(AudioAction::Exclusive)))
+                        .child(switch("声音跟随画面",self.wall.audio.follow,Action::Audio(AudioAction::Follow)))
+                        .child(switch("全部静音",self.wall.audio.silent,Action::Audio(AudioAction::Silence)))
+                        .child(note("声音跟随画面决定换位时音量、静音和声道的归属。临时独听只在本次观看生效。"));
+                }
                 Some(6) => {
                     body = body.child(switch("浅色外观", p.prefs.light, Action::Profile(Light)));
                     for (d, name, _) in DOCKS {
@@ -308,11 +328,17 @@ impl Viewer {
                         ));
                 }
                 Some(7) => {
-                    body = body.child(switch(
-                        "减少动效",
-                        p.prefs.reduced,
-                        Action::Profile(Reduced),
-                    ))
+                    body = body
+                        .child(row(
+                            "手势绑定",
+                            "多画面与全屏",
+                            Action::Gesture(GestureAction::Open),
+                        ))
+                        .child(switch(
+                            "减少动效",
+                            p.prefs.reduced,
+                            Action::Profile(Reduced),
+                        ))
                 }
                 Some(8) => {
                     body = body
@@ -383,9 +409,10 @@ impl Viewer {
                     );
             }
             Section::Tools => {
-                body=body.child(note("匿名试播将替换当前预览墙，使用网络流量。首路默认有声，第二路静音。双路可长按中间分隔线调节比例。"))
+                body=body.child(note("匿名试播将替换当前预览墙，使用网络流量。首路默认有声，第二路静音。重启会自动恢复试播。"))
                 .child(row("单路试播","B 站 · 999",Action::Trial(1)))
                 .child(row("双路试播","B 站 · 999 和 55",Action::Trial(2)))
+                .child(row("备用双路试播","B 站 · 7777 和 55",Action::Trial(3)))
                 .child(row("恢复本地演示","停止试播",Action::Trial(0)))
                     .child(row(
                         "控件展示中心",

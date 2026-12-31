@@ -1,7 +1,7 @@
 use crate::preference;
 use crate::{
     artwork::{icon, picture},
-    layout::{cells, Rect, PRESETS},
+    layout::{cells, Rect},
     model::{Action, Dock, Overlay, Page, Preview, Wall, DOCKS, QUALITY, ROOMS, TAB_HEIGHT},
 };
 use ::jni::{jni_sig, jni_str};
@@ -49,9 +49,14 @@ fn motion_enabled() -> bool {
 }
 
 mod design;
+mod editor;
+mod gestures;
 mod mine;
+mod mixer;
 use crate::profile::Edit;
+use crate::{audio::AudioAction, gestures::GestureAction, grid::GridAction, snapshot};
 use design::*;
+use std::time::Instant;
 const PAGES: [(Page, &str, &str); 3] = [
     (Page::Wall, "直播墙", "wall"),
     (Page::Follows, "关注", "heart"),
@@ -65,15 +70,25 @@ struct Viewer {
     art: [Arc<RenderImage>; 4],
     visible: bool,
     idle: Option<Task<()>>,
-    divider: Option<f32>,
+    divider: Option<crate::grid::Divider>,
+    gesture: gestures::Interaction,
+    expiry: Option<Task<()>>,
+    scheduled: Option<Instant>,
+    saved: std::cell::RefCell<Vec<u8>>,
+    warning: std::cell::Cell<Option<&'static str>>,
     drag: Option<(usize, Option<usize>)>,
     animate_switch: bool,
 }
 
 impl Viewer {
     fn new(data_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let mut warning = None;
         let mut wall = Wall::default();
         if let Some(dir) = &data_dir {
+            wall = snapshot::load(dir).unwrap_or_else(|_| {
+                warning = Some("上次的直播墙无法读取，已保留原文件");
+                Wall::default()
+            });
             wall.dock = preference::load(dir);
             if let Some((options, auto)) = preference::read_options(dir) {
                 wall.profile.prefs = options;
@@ -84,12 +99,29 @@ impl Viewer {
             win.set_transparent(true);
         }
         let events = crate::video_bridge::connect();
+        let saved = wall.encode().unwrap_or_default();
+        Self::apply_orientation(&wall);
         cx.spawn(async move |this, cx| {
             while let Ok((id, generation, data)) = events.recv().await {
                 if this
                     .update(cx, |view, cx| {
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
+                        } else if id == 0 {
+                            if data == "cancel" {
+                                view.cancel_gesture();
+                                view.wake(cx);
+                            }
+                            if data == "silence" {
+                                view.wall.audio.silent = true;
+                                view.persist();
+                            }
+                            if let Some(name) = data.strip_prefix("name:") {
+                                if view.wall.overlay == Some(Overlay::Editor) {
+                                    view.wall.layouts.rename(name);
+                                }
+                            }
+                            cx.notify();
                         } else if view.wall.receive(id, generation, &data) {
                             cx.notify();
                         }
@@ -115,10 +147,81 @@ impl Viewer {
             idle: None,
             drag: None,
             divider: None,
+            gesture: Default::default(),
+            saved: std::cell::RefCell::new(saved),
+            expiry: None,
+            scheduled: None,
+            warning: std::cell::Cell::new(warning),
             animate_switch: false,
         };
         view.wake(cx);
         view
+    }
+
+    fn apply_orientation(w: &Wall) {
+        crate::video_bridge::command(if !w.rotation.locked {
+            "auto"
+        } else if w.rotation.portrait {
+            "portrait"
+        } else {
+            "landscape"
+        });
+    }
+
+    fn persist(&self) {
+        let Some(dir) = &self.data_dir else { return };
+        let result = self.wall.encode().and_then(|bytes| {
+            if self.saved.borrow().as_slice() != bytes.as_slice() {
+                snapshot::save(dir, &bytes)?;
+                self.saved.replace(bytes);
+                self.warning.set(None);
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            log::warn!("Wall save failed: {}", error.kind());
+            self.warning.set(Some("直播墙保存失败，轻触重试"));
+        }
+    }
+
+    fn sync_orientation(&mut self, portrait: bool, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let changed = self.wall.expire(now);
+        if self.wall.rotation.portrait != portrait && !self.wall.rotation.locked {
+            self.cancel_gesture();
+            self.wall.rotate(portrait, now);
+            log::info!(
+                "rotate portrait={portrait} layout={} pending={}",
+                self.wall.preset,
+                self.wall.rotation.pending()
+            );
+            self.wake(cx);
+            self.persist();
+        } else if changed {
+            self.persist();
+        }
+        let deadline = self.wall.rotation.deadline();
+        if self.scheduled != deadline {
+            self.scheduled = deadline;
+            self.expiry = deadline.map(|t| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(t.saturating_duration_since(Instant::now()))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.scheduled = None;
+                        let panel = view.wall.overlay == Some(Overlay::Parked);
+                        if view.wall.expire(Instant::now()) {
+                            if panel && view.wall.overlay.is_none() {
+                                view.wake(cx);
+                            }
+                            view.persist();
+                        }
+                        cx.notify();
+                    });
+                })
+            });
+        }
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
@@ -144,13 +247,40 @@ impl Viewer {
     }
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        if action != Action::Stay {
+            self.cancel_gesture();
+        }
         if self.visible
-            || action == Action::Back
+            || matches!(
+                action,
+                Action::Gesture(_)
+                    | Action::Audio(_)
+                    | Action::Fullscreen
+                    | Action::Comments
+                    | Action::Pause
+                    | Action::Sound
+                    | Action::Back
+            )
             || matches!(action, Action::Select(i) if self.wall.slots[i].is_some())
         {
             let previous = self.wall.page;
             let old = (self.wall.profile.prefs, self.wall.auto_hide);
+            if action == Action::RetrySave {
+                self.warning.set(None);
+            }
             self.wall.act(action);
+            if action == Action::Orientation {
+                Self::apply_orientation(&self.wall);
+            }
+            if action == Action::Grid(GridAction::Rename) {
+                crate::video_bridge::command(&format!("name:{}", self.wall.layouts.draft_name()));
+            }
+            if self.wall.overlay != Some(Overlay::Editor) {
+                self.wall.layouts.draft = None;
+            }
+            if action != Action::Stay {
+                self.persist();
+            }
             if old != (self.wall.profile.prefs, self.wall.auto_hide) {
                 if let Some(dir) = &self.data_dir {
                     if let Err(e) =
@@ -192,93 +322,6 @@ impl Viewer {
             self.wall.fullscreen
         );
         self.wake(cx);
-        cx.notify();
-    }
-
-    fn long_press(&mut self, event: &LongPressEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.wall.page != Page::Wall || self.wall.overlay.is_some() || self.wall.fullscreen {
-            return;
-        }
-        let size = window.viewport_size();
-        let width = f32::from(size.width);
-        if self.wall.preset == 2
-            && (self.divider.is_some()
-                || event.phase == TouchPhase::Started
-                    && (f32::from(event.start_position.x) - width * self.wall.split).abs() < 22.
-                    && (f32::from(event.start_position.y) - f32::from(size.height) * 0.45).abs()
-                        < 80.)
-        {
-            window.prevent_default();
-            match event.phase {
-                TouchPhase::Started => {
-                    self.divider = Some(self.wall.split);
-                    self.wake(cx);
-                }
-                TouchPhase::Moved => {
-                    self.wall.split = (f32::from(event.position.x) / width).clamp(0.30, 0.70)
-                }
-                TouchPhase::Ended | TouchPhase::Cancelled => {
-                    if let Some(old) = self.divider.take() {
-                        if event.phase == TouchPhase::Cancelled {
-                            self.wall.split = old;
-                        }
-                        log::info!("divider {}", self.wall.split);
-                    }
-                    self.wake(cx);
-                }
-            }
-            cx.notify();
-            return;
-        }
-        let tiles = self.wall.rectangles(self.wall.preset);
-        let slot = |p: Point<Pixels>| {
-            if self
-                .wall
-                .tabs_cover_point(p.x.into(), p.y.into(), size.height.into(), self.visible)
-            {
-                return None;
-            }
-            let x = f32::from(p.x) / f32::from(size.width);
-            let y = f32::from(p.y)
-                / self
-                    .wall
-                    .content_height(f32::from(size.height), self.visible);
-            tiles
-                .iter()
-                .position(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
-        };
-        match event.phase {
-            TouchPhase::Started => {
-                let y = f32::from(event.start_position.y);
-                if self.visible && self.wall.dock != Dock::Tabs && y > f32::from(size.height) - 91.
-                {
-                    return;
-                }
-                let Some(i) = slot(event.start_position) else {
-                    return;
-                };
-                if self.wall.slots[i].is_none() {
-                    return;
-                }
-                window.prevent_default();
-                self.drag = Some((i, Some(i)));
-                self.wake(cx);
-            }
-            TouchPhase::Moved => {
-                if let Some((_, target)) = &mut self.drag {
-                    *target = slot(event.position);
-                }
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                if let (TouchPhase::Ended, Some((i, _)), Some(j)) =
-                    (event.phase, self.drag.take(), slot(event.position))
-                {
-                    self.wall.swap(i, j);
-                    log::info!("move {i} -> {j}");
-                }
-                self.wake(cx);
-            }
-        }
         cx.notify();
     }
 
@@ -387,8 +430,11 @@ impl Viewer {
             dock = dock.child(tap(item, Action::Page(page), cx));
         }
         if bar && self.wall.page == Page::Wall {
-            let name = PRESETS[self.wall.preset].0;
-            let used = self.wall.slots.iter().flatten().count();
+            let name = self.wall.layouts.name(self.wall.preset).to_owned();
+            let used = self.wall.slots[..self.wall.capacity()]
+                .iter()
+                .flatten()
+                .count();
             dock = dock
                 .child(tap(
                     at(16., 8., 222., 44.)
@@ -524,7 +570,7 @@ impl Viewer {
         tap(cover, Action::Room(i), cx)
     }
 
-    fn controls(&self, p: Preview, top: f32, bottom: f32, cx: &Context<Self>) -> Div {
+    fn controls(&self, p: Preview, width: f32, top: f32, bottom: f32, cx: &Context<Self>) -> Div {
         let button = |name: &str, action| {
             tap(
                 div()
@@ -532,7 +578,9 @@ impl Viewer {
                     .flex()
                     .justify_center()
                     .items_center()
-                    .child(surface().size(px(36.)).child(icon(name, 20., WHITE))),
+                    .child(surface().size(px(36.)).child(icon(name, 20., WHITE)))
+                    .child(self.gesture_guard(action, cx))
+                    .flex_shrink_0(),
                 action,
                 cx,
             )
@@ -576,22 +624,29 @@ impl Viewer {
         );
         let upper = row()
             .top(px(top + 5.))
-            .child(title)
-            .child(room)
+            .child(self.gesture_guard(Action::Stay, cx))
+            .when(width >= 406., |e| e.child(title))
+            .when(width >= 306., |e| e.child(room))
             .child(div().flex_1())
             .child(tap(
-                div().h(px(44.)).flex().items_center().child(quality),
+                div()
+                    .h(px(44.))
+                    .flex()
+                    .items_center()
+                    .child(quality)
+                    .child(self.gesture_guard(Action::QualityMenu, cx)),
                 Action::QualityMenu,
                 cx,
             ))
             .child(button("refresh", Action::Refresh))
             .child(button("close", Action::Remove));
-        let comments =
-            surface()
-                .size(px(44.))
-                .child(label("弹", 18., if p.comments { BLUE } else { WHITE }));
+        let comments = surface()
+            .size(px(44.))
+            .child(label("弹", 18., if p.comments { BLUE } else { WHITE }))
+            .child(self.gesture_guard(Action::Comments, cx));
         let lower = row()
             .bottom(px(bottom))
+            .child(self.gesture_guard(Action::Stay, cx))
             .child(button(
                 if p.paused && (p.live.is_none() || self.wall.status[p.room].state == "frame") {
                     "play"
@@ -601,7 +656,11 @@ impl Viewer {
                 Action::Pause,
             ))
             .child(button(
-                if p.audible { "sound" } else { "mute" },
+                if self.wall.audible(self.wall.selected.unwrap()) {
+                    "sound"
+                } else {
+                    "mute"
+                },
                 Action::Sound,
             ))
             .child(div().flex_1())
@@ -644,10 +703,15 @@ impl Viewer {
                     );
                 }
             } else {
+                let zoom = self.wall.video_zoom(p);
+                let (iw, ih) = (r.w * w - 6., r.h * h - 6.);
                 tile = tile.child(
                     img(self.art[p.room].clone())
                         .absolute()
-                        .size_full()
+                        .left(px((1. - zoom) * iw / 2.))
+                        .top(px((1. - zoom) * ih / 2.))
+                        .w(px(zoom * iw))
+                        .h(px(zoom * ih))
                         .rounded(px(8.))
                         .object_fit(ObjectFit::Cover),
                 );
@@ -693,7 +757,25 @@ impl Viewer {
                     } else {
                         94.
                     };
-                tile = tile.child(self.controls(p, top, bottom, cx));
+                // Keep hit targets usable even at the minimum grid spacing.
+                if r.w * w - 6. < 218. || r.h * h - 6. - top - bottom < 108. {
+                    let compact = tap(
+                        surface()
+                            .absolute()
+                            .right(px(4.))
+                            .top(px(top + 4.))
+                            .w(px(54.))
+                            .h(px(44.))
+                            .bg(rgba(0x101114d9))
+                            .child(label("•••", 18., WHITE))
+                            .child(self.gesture_guard(Action::Compact, cx)),
+                        Action::Compact,
+                        cx,
+                    );
+                    tile = tile.child(compact);
+                } else {
+                    tile = tile.child(self.controls(p, r.w * w - 6., top, bottom, cx));
+                }
                 if p.live.is_none() && p.refreshes > 0 {
                     tile = tile.child(
                         div()
@@ -719,7 +801,7 @@ impl Viewer {
                     .when(target, |e| e.bg(rgba(0x00a1d633))),
             );
         }
-        tap(tile, Action::Select(i), cx)
+        self.gesture_tile(tile, i, cx)
     }
 
     fn wall(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
@@ -735,12 +817,8 @@ impl Viewer {
         {
             wall = wall.child(self.tile(i, r, width, height, cx));
         }
-        if self.wall.preset == 2 && self.visible && !self.wall.drawer_open() {
-            wall = wall.child(
-                at(width * self.wall.split - 2., height * 0.5 - 26., 4., 52.)
-                    .bg(rgb(if self.divider.is_some() { BLUE } else { MUTED }))
-                    .rounded_full(),
-            );
+        if self.visible && !self.wall.drawer_open() {
+            wall = wall.child(self.dividers(width, height));
         }
         if self.visible && !self.wall.drawer_open() && self.wall.dock != Dock::Bar {
             wall = wall.child(tap(
@@ -859,8 +937,14 @@ impl Viewer {
             Overlay::Layouts => {
                 let cw = ((width - 110.) / 4.).min(216.);
                 let ch = ((height - 180.) / 3.).min(138.);
-                let mut body = div().w(px(cw * 4. + 36.)).h(px(ch * 3. + 24.)).relative();
-                for (i, (title, _)) in PRESETS.iter().enumerate() {
+                let count = self.wall.layouts.len();
+                let bw = cw * 4. + 36.;
+                let mut cards = div()
+                    .w(px(bw))
+                    .h(px((ch + 12.) * count.div_ceil(4) as f32))
+                    .relative();
+                for i in 0..count {
+                    let title = self.wall.layouts.name(i).to_owned();
                     let selected = self.wall.preset == i;
                     let card = at(
                         (i % 4) as f32 * (cw + 12.),
@@ -878,10 +962,94 @@ impl Viewer {
                     .items_center()
                     .justify_center()
                     .child(self.miniature(i, 128., (ch - 44.).min(72.), false, cx))
-                    .child(label(*title, 15., WHITE));
-                    body = body.child(tap(card, Action::Layout(i), cx));
+                    .child(label(title, 15., WHITE));
+                    cards = cards.child(tap(card, Action::Layout(i), cx));
                 }
-                ("布局预设".to_string(), body)
+                let edit = tap(
+                    surface()
+                        .w(px(214.))
+                        .h(px(46.))
+                        .bg(rgb(PANEL))
+                        .gap(px(8.))
+                        .child(icon("layout", 18., BLUE))
+                        .child(label("编辑当前布局 / 新建", 15., WHITE)),
+                    Action::Grid(GridAction::Open),
+                    cx,
+                );
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .id("layout-catalog")
+                            .w(px(bw))
+                            .h(px((ch + 12.) * 3.))
+                            .overflow_y_scroll()
+                            .child(cards),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .justify_between()
+                            .items_center()
+                            .child(edit)
+                            .child(tap(
+                                surface().w(px(156.)).h(px(46.)).bg(rgb(PANEL)).child(label(
+                                    if self.wall.layouts.locked(self.wall.preset) {
+                                        "解锁分隔比例"
+                                    } else {
+                                        "锁定分隔比例"
+                                    },
+                                    15.,
+                                    WHITE,
+                                )),
+                                Action::Lock,
+                                cx,
+                            )),
+                    );
+                ("布局预设与自定义".to_string(), body)
+            }
+            Overlay::Mixer => return self.mixer(width, height, cx),
+            Overlay::Gestures => return self.gesture_panel(width, height, cx),
+            Overlay::Editor => return self.editor(width, height, cx),
+            Overlay::Parked => {
+                let mut body = div().w(px(408.)).flex().flex_col().gap(px(6.));
+                for (i, p) in self
+                    .wall
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .skip(self.wall.capacity())
+                {
+                    if let Some(p) = p {
+                        body = body.child(tap(
+                            surface()
+                                .w_full()
+                                .h(px(48.))
+                                .flex_shrink_0()
+                                .bg(rgb(PANEL))
+                                .child(label(
+                                    format!("{}  ·  关闭并取消恢复", p.title()),
+                                    15.,
+                                    WHITE,
+                                )),
+                            Action::Forget(i),
+                            cx,
+                        ));
+                    }
+                }
+                (
+                    format!("暂存画面 · 最长保留 {} 秒", self.wall.rotation.grace),
+                    div().child(
+                        div()
+                            .id("parked")
+                            .max_h(px(height - 180.))
+                            .overflow_y_scroll()
+                            .child(body),
+                    ),
+                )
             }
             Overlay::Place(room) => {
                 let w = (width - 100.).min((height - 180.) * 16. / 9.).min(680.);
@@ -901,7 +1069,7 @@ impl Viewer {
                         Action::Replace,
                     ),
                     Overlay::Shrink(preset) => {
-                        let lost = self.wall.slots[cells(preset).len()..]
+                        let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
                             .iter()
                             .flatten()
                             .map(|p| p.title())
@@ -933,6 +1101,48 @@ impl Viewer {
                     ));
 
                 (title, body)
+            }
+            Overlay::Compact => {
+                let i = self.wall.selected.unwrap();
+                let room = self.wall.slots[i].unwrap();
+                let q = if room.live.is_some() {
+                    self.wall.status[room.room].label()
+                } else {
+                    QUALITY[room.quality]
+                };
+                let mut list = div().flex().flex_col().gap(px(6.));
+                for (name, action) in [
+                    (format!("画质  ·  {q}"), Action::QualityMenu),
+                    ("刷新".into(), Action::Refresh),
+                    (
+                        if room.paused { "播放" } else { "暂停" }.into(),
+                        Action::Pause,
+                    ),
+                    (
+                        if self.wall.audible(i) {
+                            "静音"
+                        } else {
+                            "开启声音"
+                        }
+                        .into(),
+                        Action::Sound,
+                    ),
+                    ("混音".into(), Action::Audio(AudioAction::Open)),
+                    ("弹幕 · 演示".into(), Action::Comments),
+                    ("全屏".into(), Action::Fullscreen),
+                    ("移除".into(), Action::Remove),
+                ] {
+                    list = list.child(tap(
+                        surface()
+                            .w(px(284.))
+                            .h(px(46.))
+                            .bg(rgb(PANEL))
+                            .child(label(name, 16., WHITE)),
+                        action,
+                        cx,
+                    ));
+                }
+                (room.title().to_owned(), list)
             }
             Overlay::Quality => {
                 let p = self.wall.slots[self.wall.selected.unwrap()].unwrap();
@@ -976,12 +1186,18 @@ impl Viewer {
         };
         let head = div()
             .w_full()
-            .h(px(44.))
+            .min_h(px(44.))
             .flex()
             .items_center()
             .gap(px(18.))
             .justify_between()
-            .child(label(title, 19., WHITE).font_weight(FontWeight::SEMIBOLD))
+            .child(
+                div()
+                    .max_w(px(width - 150.))
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
             .child(tap(
                 surface()
                     .size(px(40.))
@@ -1024,6 +1240,9 @@ impl Render for Viewer {
         let size = window.viewport_size();
         let w = f32::from(size.width);
         let h = f32::from(size.height);
+        if w > 0. && h > 0. {
+            self.sync_orientation(h > w, cx);
+        }
         let outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
         let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"outputs":outputs}).to_string();
         if snapshot != self.last_output {
@@ -1049,19 +1268,7 @@ impl Render for Viewer {
         } else {
             self.page(w, h, cx).into_any_element()
         };
-        let long_press = cx.listener(Self::long_press);
-        let events = canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
-                    if phase.bubble() {
-                        long_press(event, window, cx);
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full();
+        let events = self.gesture_events(cx);
         div()
             .relative()
             .size_full()
@@ -1086,6 +1293,26 @@ impl Render for Viewer {
                 cx.listener(|view, _, _, cx| view.activate(Action::Stay, cx)),
             )
             .child(events)
+            .when(
+                self.visible && self.wall.page == Page::Wall && !self.wall.drawer_open(),
+                |root| {
+                    let Some(i) = self.wall.audio.solo else {
+                        return root;
+                    };
+                    root.child(tap(
+                        at(w / 2. - 93., 62., 186., 44.)
+                            .child(self.overlay_guard())
+                            .rounded(px(12.))
+                            .bg(rgb(PANEL))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(label(format!("第 {} 格独听 · 退出", i + 1), 15., WHITE)),
+                        Action::Audio(AudioAction::Solo(i)),
+                        cx,
+                    ))
+                },
+            )
             .when(self.wall.drawer_open(), |root| {
                 root.child(self.drawer(w, h, cx))
             })
@@ -1096,6 +1323,41 @@ impl Render for Viewer {
                 self.visible && !self.wall.fullscreen && self.wall.dock != Dock::Tabs,
                 |root| root.child(self.dock(w, h, cx)),
             )
+            .when(
+                self.visible && self.wall.page == Page::Wall && self.wall.rotation.pending() > 0,
+                |root| {
+                    root.child(tap(
+                        at(w / 2. - 110., h - 152., 220., 44.)
+                            .child(self.overlay_guard())
+                            .rounded(px(12.))
+                            .bg(rgb(PANEL))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(label(
+                                format!("暂存 {} 路 · 查看或关闭", self.wall.rotation.pending()),
+                                15.,
+                                WHITE,
+                            )),
+                        Action::Parked,
+                        cx,
+                    ))
+                },
+            )
+            .when_some(self.warning.get(), |root, message| {
+                root.child(tap(
+                    at(w / 2. - 175., 65., 350., 48.)
+                        .child(self.overlay_guard())
+                        .bg(rgb(PANEL))
+                        .rounded(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(label(message, 15., WHITE)),
+                    Action::RetrySave,
+                    cx,
+                ))
+            })
             .when_some(self.wall.overlay, |root, overlay| {
                 root.child(self.dialog(overlay, w, h, cx))
             })

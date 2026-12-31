@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 // Each digit identifies one slot. Repeated digits span a single rectangular tile.
 pub const PRESETS: &[(&str, &[&str])] = &[
     ("单画面", &["1"]),
@@ -13,7 +15,7 @@ pub const PRESETS: &[(&str, &[&str])] = &[
     ("主画面 + 5 小环绕", &["112", "113", "456"]),
 ];
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -21,32 +23,249 @@ pub struct Rect {
     pub h: f32,
 }
 
-pub fn cells(preset: usize) -> Vec<Rect> {
-    let rows = PRESETS[preset].1;
-    let columns = rows[0].len();
-    let mut bounds = Vec::new();
-    for (y, row) in rows.iter().enumerate() {
-        for (x, digit) in row.bytes().enumerate() {
-            let slot = (digit - b'1') as usize;
-            if slot >= bounds.len() {
-                bounds.resize(slot + 1, (columns, rows.len(), 0, 0));
-            }
-            let (left, top, right, bottom) = &mut bounds[slot];
-            *left = (*left).min(x);
-            *top = (*top).min(y);
-            *right = (*right).max(x + 1);
-            *bottom = (*bottom).max(y + 1);
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Span {
+    x: usize,
+    y: usize,
+    end_x: usize,
+    end_y: usize,
+}
+
+impl Span {
+    fn cell(x: usize, y: usize) -> Self {
+        Self {
+            x,
+            y,
+            end_x: x + 1,
+            end_y: y + 1,
         }
     }
-    bounds
-        .into_iter()
-        .map(|(left, top, right, bottom)| Rect {
-            x: left as f32 / columns as f32,
-            y: top as f32 / rows.len() as f32,
-            w: (right - left) as f32 / columns as f32,
-            h: (bottom - top) as f32 / rows.len() as f32,
-        })
-        .collect()
+
+    fn union(self, b: Self) -> Self {
+        Self {
+            x: self.x.min(b.x),
+            y: self.y.min(b.y),
+            end_x: self.end_x.max(b.end_x),
+            end_y: self.end_y.max(b.end_y),
+        }
+    }
+
+    fn intersects(self, b: Self) -> bool {
+        self.x < b.end_x && self.end_x > b.x && self.y < b.end_y && self.end_y > b.y
+    }
+}
+
+// Boundaries are stored in grid units. Spans use exclusive end indices.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Grid {
+    x: Vec<f32>,
+    y: Vec<f32>,
+    tiles: Vec<Span>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Divider {
+    pub vertical: bool,
+    pub(crate) index: usize,
+    origin: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Edge {
+    pub divider: Divider,
+    pub position: f32,
+    pub start: f32,
+    pub end: f32,
+}
+
+impl Edge {
+    pub fn distance(self, x: f32, y: f32, w: f32, h: f32) -> Option<f32> {
+        let (across, along) = if self.divider.vertical {
+            ((x - self.position * w).abs(), y / h)
+        } else {
+            ((y - self.position * h).abs(), x / w)
+        };
+        (across <= 22. && (self.start..=self.end).contains(&along)).then_some(across)
+    }
+}
+
+fn axis(count: usize) -> Vec<f32> {
+    (0..=count).map(|i| i as f32).collect()
+}
+
+impl Grid {
+    pub fn square(size: usize) -> Self {
+        Self {
+            x: axis(size),
+            y: axis(size),
+            tiles: (0..size * size)
+                .map(|i| Span::cell(i % size, i / size))
+                .collect(),
+        }
+    }
+
+    pub fn preset(id: usize) -> Self {
+        let rows = PRESETS[id].1;
+        let mut tiles: Vec<Option<Span>> = Vec::new();
+        for (y, row) in rows.iter().enumerate() {
+            for (x, digit) in row.bytes().enumerate() {
+                let i = (digit - b'1') as usize;
+                let cell = Span::cell(x, y);
+                if i >= tiles.len() {
+                    tiles.resize(i + 1, None)
+                }
+                tiles[i] = Some(tiles[i].map_or(cell, |tile| tile.union(cell)));
+            }
+        }
+        Self {
+            x: axis(rows[0].len()),
+            y: axis(rows.len()),
+            tiles: tiles.into_iter().map(Option::unwrap).collect(),
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        for axis in [&self.x, &self.y] {
+            if !(2..=5).contains(&axis.len())
+                || axis[0] != 0.
+                || axis.last() != Some(&((axis.len() - 1) as f32))
+                || !axis.windows(2).all(|p| p[1] - p[0] >= 0.49999)
+            {
+                return false;
+            }
+        }
+        let mut area = 0;
+        for (i, r) in self.tiles.iter().enumerate() {
+            if r.x >= r.end_x
+                || r.y >= r.end_y
+                || r.end_x >= self.x.len()
+                || r.end_y >= self.y.len()
+                || self.tiles[..i].iter().any(|s| s.intersects(*r))
+            {
+                return false;
+            }
+            area += (r.end_x - r.x) * (r.end_y - r.y);
+        }
+        area == (self.x.len() - 1) * (self.y.len() - 1)
+    }
+
+    pub fn same_shape(&self, other: &Self) -> bool {
+        self.tiles == other.tiles && self.dimensions() == other.dimensions()
+    }
+
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.x.len() - 1, self.y.len() - 1)
+    }
+
+    pub fn cells(&self) -> Vec<Rect> {
+        let (cols, rows) = self.dimensions();
+        self.tiles
+            .iter()
+            .map(|r| Rect {
+                x: self.x[r.x] / cols as f32,
+                y: self.y[r.y] / rows as f32,
+                w: (self.x[r.end_x] - self.x[r.x]) / cols as f32,
+                h: (self.y[r.end_y] - self.y[r.y]) / rows as f32,
+            })
+            .collect()
+    }
+
+    pub fn reset(&mut self) {
+        let (cols, rows) = self.dimensions();
+        self.x = axis(cols);
+        self.y = axis(rows);
+    }
+
+    // Internal left/top edges always have a neighbour in a complete tiling.
+    pub fn edges(&self) -> Vec<Edge> {
+        let mut edges = Vec::new();
+        for r in &self.tiles {
+            for (vertical, axis, along, index, start, end) in [
+                (true, &self.x, &self.y, r.x, r.y, r.end_y),
+                (false, &self.y, &self.x, r.y, r.x, r.end_x),
+            ] {
+                if index > 0 {
+                    edges.push(Edge {
+                        divider: Divider {
+                            vertical,
+                            index,
+                            origin: axis[index],
+                        },
+                        position: axis[index] / (axis.len() - 1) as f32,
+                        start: along[start] / (along.len() - 1) as f32,
+                        end: along[end] / (along.len() - 1) as f32,
+                    });
+                }
+            }
+        }
+        edges
+    }
+
+    pub fn move_divider(&mut self, d: Divider, xy: Option<(f32, f32)>) {
+        let axis = if d.vertical { &mut self.x } else { &mut self.y };
+        if d.index + 1 >= axis.len() {
+            return;
+        }
+        let value = xy.map_or(d.origin, |(x, y)| {
+            (if d.vertical { x } else { y }) * (axis.len() - 1) as f32
+        });
+        if value.is_finite() {
+            let min = axis[d.index - 1] + 0.5;
+            let max = axis[d.index + 1] - 0.5;
+            if min <= max {
+                axis[d.index] = value.clamp(min, max);
+            }
+        }
+    }
+
+    pub fn region(&self, first: usize, second: usize) -> Option<Vec<usize>> {
+        let area = self.tiles.get(first)?.union(*self.tiles.get(second)?);
+        let mut indices = Vec::new();
+        for (i, tile) in self.tiles.iter().enumerate() {
+            if area.intersects(*tile) {
+                if area.union(*tile) != area {
+                    return None;
+                }
+                indices.push(i);
+            }
+        }
+        Some(indices)
+    }
+
+    pub fn merge(&mut self, first: usize, second: usize) -> bool {
+        if first == second || self.region(first, second).is_none() {
+            return false;
+        }
+        let area = self.tiles[first].union(self.tiles[second]);
+        self.tiles.retain(|tile| !area.intersects(*tile));
+        self.tiles.push(area);
+        self.tiles.sort_by_key(|r| (r.y, r.x));
+        true
+    }
+
+    pub fn splittable(&self, index: usize) -> bool {
+        self.tiles
+            .get(index)
+            .is_some_and(|r| r.end_x > r.x + 1 || r.end_y > r.y + 1)
+    }
+
+    pub fn split(&mut self, index: usize) -> bool {
+        if !self.splittable(index) {
+            return false;
+        }
+        let tile = self.tiles.remove(index);
+        for y in tile.y..tile.end_y {
+            for x in tile.x..tile.end_x {
+                self.tiles.push(Span::cell(x, y));
+            }
+        }
+        self.tiles.sort_by_key(|r| (r.y, r.x));
+        true
+    }
+}
+
+pub fn cells(preset: usize) -> Vec<Rect> {
+    Grid::preset(preset).cells()
 }
 
 #[cfg(test)]
@@ -98,5 +317,41 @@ mod tests {
         assert_eq!(tile(10, 3), (wide, third, third, third));
         assert_eq!(tile(10, 4), (0.0, wide, third, third));
         assert_eq!(tile(10, 6), (wide, wide, third, third));
+    }
+
+    #[test]
+    fn rectangular_edits_reject_partial_intersections() {
+        for n in 2..=4 {
+            let mut g = Grid::square(n);
+            assert!(g.merge(0, n));
+            assert!(g.valid());
+            if n > 2 {
+                // A second merged tile cuts through the selection's edge.
+                assert!(g.merge(1, 2));
+                let before = g.clone();
+                assert!(!g.merge(0, n - 1));
+                assert_eq!(g, before);
+                assert!(g.split(1));
+            }
+            assert!(g.split(0));
+            assert_eq!(g, Grid::square(n));
+        }
+    }
+
+    #[test]
+    fn malformed_grids_are_not_loadable() {
+        let mut g = Grid::square(4);
+        g.tiles[0].end_y = 2;
+        assert!(!g.valid());
+        g.tiles.pop();
+        g.tiles[0].end_y = 1;
+        assert!(!g.valid());
+        g.tiles[0].end_x = usize::MAX;
+        assert!(!g.valid());
+        let mut g = Grid::square(4);
+        g.x[1] = f32::NAN;
+        assert!(!g.valid());
+        g.x.clear();
+        assert!(!g.valid());
     }
 }

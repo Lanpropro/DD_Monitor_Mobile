@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="3"
-    android:versionName="0.3.0">
+    android:versionCode="4"
+    android:versionName="0.4.0">
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
@@ -14,7 +14,9 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
             android:exported="true"
             android:immersive="true"
-            android:screenOrientation="sensorLandscape">
+            android:screenOrientation="fullUser">
+            <!-- Keep an explicit user-selected orientation lock on API 36 tablets. -->
+            <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true" />
             <meta-data android:name="android.app.lib_name" android:value="ddmonitor_gpui" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

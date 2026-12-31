@@ -1,0 +1,237 @@
+use crate::{
+    audio::Audio,
+    gestures::Bindings,
+    grid::Layouts,
+    model::{Preview, Wall, QUALITY, ROOMS},
+    rotation::Rotation,
+};
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path, time::Instant};
+
+const FILE: &str = "wall-v1.json";
+// Trial aliases, canonical room ids and the two session slots used by the Android host.
+const TRIALS: [(usize, u64, usize); 3] = [(999, 23679394, 0), (55, 21144080, 1), (7777, 545068, 0)];
+#[derive(Serialize, Deserialize)]
+enum Room {
+    Bilibili(u64),
+    Sample(usize),
+}
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    room: Room,
+    quality: usize,
+    comments: bool,
+}
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    version: u32,
+    preset: usize,
+    selected: Option<usize>,
+    slots: [Option<Entry>; 16],
+    layouts: Layouts,
+    rotation: Rotation,
+    audio: Audio,
+    bindings: Bindings,
+}
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "Invalid wall snapshot")
+}
+
+impl Wall {
+    pub fn encode(&self) -> io::Result<Vec<u8>> {
+        let slots = self.slots.map(|p| {
+            p.map(|p| Entry {
+                room: match p.live {
+                    None => Room::Sample(p.room),
+                    Some(id) => {
+                        Room::Bilibili(TRIALS.iter().find(|x| x.0 == id).map_or(0, |x| x.1))
+                    }
+                },
+                quality: p.quality,
+                comments: p.comments,
+            })
+        });
+        let data = Snapshot {
+            version: 1,
+            preset: self.preset,
+            selected: self.selected,
+            slots,
+            layouts: self.layouts.clone(),
+            rotation: self.rotation.clone(),
+            audio: self.audio.clone(),
+            bindings: self.bindings.clone(),
+        };
+        Ok(serde_json::to_vec(&data)?)
+    }
+
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let data: Snapshot = serde_json::from_slice(bytes)?;
+        if data.version != 1
+            || !data.layouts.valid()
+            || data.preset >= data.layouts.len()
+            || !data.audio.valid()
+            || !data.bindings.valid()
+        {
+            return Err(invalid());
+        }
+        let capacity = data.layouts.cells(data.preset).len();
+        if !data.rotation.valid(data.layouts.len(), capacity)
+            || data
+                .selected
+                .is_some_and(|i| i >= capacity || data.slots[i].is_none())
+        {
+            return Err(invalid());
+        }
+        let mut wall = Self {
+            preset: data.preset,
+            selected: data.selected,
+            layouts: data.layouts,
+            rotation: data.rotation,
+            audio: data.audio,
+            bindings: data.bindings,
+            ..Default::default()
+        };
+        let mut used = [false; 2];
+        for (i, entry) in data.slots.into_iter().enumerate() {
+            let Some(e) = entry else { continue };
+            let mut p = match e.room {
+                Room::Sample(room) if room < ROOMS.len() && e.quality < QUALITY.len() => {
+                    Preview::new(room)
+                }
+                Room::Bilibili(id) if (1..=100000).contains(&e.quality) => {
+                    let &(alias, _, r) = TRIALS.iter().find(|x| x.1 == id).ok_or_else(invalid)?;
+                    if used[r] {
+                        return Err(invalid());
+                    }
+                    used[r] = true;
+                    wall.generation += 1;
+                    Preview {
+                        live: Some(alias),
+                        refreshes: wall.generation,
+                        ..Preview::new(r)
+                    }
+                }
+                _ => return Err(invalid()),
+            };
+            p.comments = e.comments;
+            p.quality = e.quality;
+            wall.slots[i] = Some(p);
+        }
+        wall.resume_pending(Instant::now());
+        Ok(wall)
+    }
+}
+
+pub fn load(dir: &Path) -> io::Result<Wall> {
+    let path = dir.join(FILE);
+    match fs::read(&path) {
+        Ok(data) => match Wall::decode(&data) {
+            Ok(w) => Ok(w),
+            Err(e) => {
+                let backup = dir.join("wall-v1.rejected");
+                if !backup.exists() {
+                    fs::copy(path, backup)?;
+                }
+                Err(e)
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Wall::default()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn save(dir: &Path, data: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let pending = dir.join("wall-v1.tmp");
+    fs::write(&pending, data)?;
+    fs::rename(pending, dir.join(FILE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        audio::{AudioAction as A, Channel},
+        model::Action::*,
+    };
+    #[test]
+    fn cold_start_with_empty_waiting_and_playing_cells() {
+        let mut w = Wall::default();
+        assert!(w.slots.iter().all(Option::is_none));
+        w.act(Trial(2));
+        w.act(Layout(3));
+        w.swap(1, 3);
+        w.act(Audio(A::Exclusive));
+        w.act(Sound);
+        w.act(Audio(A::Volume(3, 20)));
+        w.act(Audio(A::Channel(3)));
+        w.act(Audio(A::Solo(0)));
+        w.act(Pause);
+        assert!(w.receive(999, 1, r#"{"state":"waiting"}"#));
+        let bytes = w.encode().unwrap();
+        let json = std::str::from_utf8(&bytes).unwrap();
+        for runtime in [
+            "http",
+            "refreshes",
+            "waiting",
+            "solo",
+            "displaced",
+            "paused",
+            "zoom",
+        ] {
+            assert!(!json.contains(runtime), "{runtime}");
+        }
+        assert!(json.contains("21144080") && json.contains("23679394"));
+        let w = Wall::decode(&bytes).unwrap();
+        assert_eq!(w.selected, Some(3));
+        assert!(w.slots[1..3].iter().all(Option::is_none));
+        assert!(w.audio.solo.is_none());
+        assert_eq!(w.audio.tracks[3].channel, Channel::Left);
+        assert_eq!(w.status[0].state, "");
+        let out = w.outputs(1280., 800., 2., true);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1]["volume"], 20);
+        assert_eq!(out[1]["paused"], false);
+    }
+    #[test]
+    fn invalid_snapshot_never_installs_partial_state() {
+        let mut w = Wall::default();
+        w.act(Trial(3));
+        let baseline: serde_json::Value = serde_json::from_slice(&w.encode().unwrap()).unwrap();
+        for pointer in [
+            "/version",
+            "/preset",
+            "/selected",
+            "/slots/0/room/Bilibili",
+            "/audio/tracks/0/volume",
+            "/rotation/grace",
+        ] {
+            let mut data = baseline.clone();
+            *data.pointer_mut(pointer).unwrap() = 999.into();
+            assert!(
+                Wall::decode(&serde_json::to_vec(&data).unwrap()).is_err(),
+                "{pointer}"
+            );
+        }
+        let mut duplicate = baseline.clone();
+        duplicate["slots"][1] = baseline["slots"][0].clone();
+        assert!(Wall::decode(&serde_json::to_vec(&duplicate).unwrap()).is_err());
+    }
+    #[test]
+    fn recovers_only_committed_snapshot_and_preserves_bad_input() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("wall-04-{}", std::process::id()));
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        save(&dir, &w.encode()?)?;
+        fs::write(dir.join("wall-v1.tmp"), "{")?;
+        assert_eq!(load(&dir)?.preset, 2);
+        fs::write(dir.join(FILE), "broken")?;
+        assert!(load(&dir).is_err());
+        save(&dir, &w.encode()?)?;
+        assert_eq!(fs::read(dir.join("wall-v1.rejected"))?, b"broken");
+        fs::remove_file(dir.join("wall-v1.rejected"))?;
+        fs::remove_file(dir.join(FILE))?;
+        fs::remove_dir(dir)
+    }
+}

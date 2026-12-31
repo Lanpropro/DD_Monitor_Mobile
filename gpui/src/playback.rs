@@ -1,4 +1,6 @@
 use crate::{
+    audio::PageMode,
+    gestures::{Command, Trigger},
     layout::cells,
     model::{Page, Wall},
 };
@@ -29,10 +31,19 @@ impl Status {
 }
 
 impl Wall {
+    pub fn video_zoom(&self, p: crate::model::Preview) -> f32 {
+        if self.fullscreen || self.bindings.get(false, Trigger::Pinch) == Command::Zoom {
+            p.zoom
+        } else {
+            1.
+        }
+    }
+
     pub fn receive(&mut self, id: usize, generation: usize, data: &str) -> bool {
         let Some(p) = self
             .slots
             .iter()
+            .take(self.capacity())
             .flatten()
             .find(|p| p.live == Some(id) && p.refreshes == generation)
         else {
@@ -64,15 +75,30 @@ impl Wall {
     pub fn outputs(&self, w: f32, h: f32, scale: f32, visible: bool) -> Vec<Value> {
         let rects = self.rectangles(self.preset);
         let height = self.content_height(h, visible);
-        self.slots.iter().enumerate().filter_map(|(i,p)|{
-            let p=p.as_ref()?;
-            let id=p.live?;
-            let show=(self.page==Page::Wall||self.drawer_open()) && (!self.fullscreen||self.selected==Some(i));
-            let r=if self.fullscreen{cells(0)[0]}else{rects[i]};
-            let px=|v:f32| (scale*v).round() as i32;
-            Some(json!({"id":id,"room":id,"generation":p.refreshes,"qn":p.quality,"paused":p.paused,"audible":p.audible,
-                "x":px(r.x*w+3.),"y":px(r.y*height+3.),"w":if show{px(r.w*w-6.)}else{0},"h":if show{px(r.h*height-6.)}else{0}}))
-        }).collect()
+        // The drawer overlays the live wall. Only a full page switch invokes the page policy.
+        let away = self.page != Page::Wall && !self.drawer_open();
+        let px = |v: f32| (scale * v).round() as i32;
+        self.slots
+            .iter()
+            .zip(rects)
+            .enumerate()
+            .filter_map(|(i, (p, rect))| {
+                let p = p.as_ref()?;
+                let id = p.live?;
+                let show = !away && (!self.fullscreen || self.selected == Some(i));
+                let r = if self.fullscreen { cells(0)[0] } else { rect };
+                let track = self.audio.tracks[i];
+                Some(json!({
+                    "id":id, "room":id, "generation":p.refreshes, "qn":p.quality,
+                    "paused":p.paused, "pagePause":away && self.audio.page == PageMode::Pause,
+                    "audioOnly":away && self.audio.page == PageMode::AudioOnly,
+                    "audible":self.audible(i), "volume":track.volume, "channel":track.channel,
+                    "zoom":self.video_zoom(*p),
+                    "x":px(r.x*w+3.), "y":px(r.y*height+3.),
+                    "w":if show {px(r.w*w-6.)} else {0}, "h":if show {px(r.h*height-6.)} else {0},
+                }))
+            })
+            .collect()
     }
 }
 
@@ -101,7 +127,8 @@ mod tests {
         let mut w = Wall::default();
         w.act(Trial(2));
         let slots = w.slots;
-        w.split = 0.6;
+        let d = w.layouts.divider(2, 500., 300., 1000., 600.).unwrap();
+        w.layouts.move_divider(2, d, 0.6, 0.5);
         let out = w.outputs(1000., 600., 2., true);
         assert_eq!(out[0]["w"], 1188);
         assert_eq!(out[1]["x"], 1206);
@@ -112,6 +139,70 @@ mod tests {
         w.act(Layout(0));
         w.act(Layout(0));
         assert!(w.slots[1].is_none());
+    }
+    #[test]
+    fn multi_tile_crop_only_applies_when_bound() {
+        use crate::gestures::GestureAction;
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        w.slots[0].as_mut().unwrap().zoom = 1.5;
+        assert_eq!(w.outputs(1280., 800., 2., true)[0]["zoom"], 1.);
+        w.act(Fullscreen);
+        assert_eq!(w.outputs(1280., 800., 2., true)[0]["zoom"], 1.5);
+        w.act(Back);
+        for action in [
+            GestureAction::Open,
+            GestureAction::Pick(Trigger::Pinch),
+            GestureAction::Propose(Command::Zoom),
+            GestureAction::Confirm,
+        ] {
+            w.bindings.act(action, false);
+        }
+        assert_eq!(w.outputs(1280., 800., 2., true)[0]["zoom"], 1.5);
+        assert_eq!(w.outputs(1280., 800., 2., true)[1]["zoom"], 1.);
+    }
+    #[test]
+    fn page_policy_suppresses_video_or_pauses_without_changing_user_intent() {
+        use crate::audio::AudioAction;
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        w.act(Pause);
+        w.act(Audio(AudioAction::Volume(0, 20)));
+        w.act(Audio(AudioAction::Channel(0)));
+        let before = w.outputs(1280., 800., 2., true);
+        assert_eq!(before[0]["volume"], 20);
+        assert_eq!(before[0]["channel"], "left");
+        for (only, pause) in [(false, false), (true, false), (false, true)] {
+            w.act(Page(super::Page::Mine));
+            let away = w.outputs(1280., 800., 2., true);
+            for (i, item) in away.iter().enumerate() {
+                assert_eq!(item["audioOnly"], only);
+                assert_eq!(item["pagePause"], pause);
+                assert_eq!(item["paused"], i == 0);
+                assert_eq!(item["w"], 0);
+                assert_eq!(item["generation"], before[i]["generation"]);
+            }
+            w.act(Page(super::Page::Wall));
+            assert_eq!(before, w.outputs(1280., 800., 2., true));
+            w.act(Audio(AudioAction::NextPage));
+        }
+    }
+    #[test]
+    fn parked_stream_rejects_callbacks_until_a_fresh_generation() {
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        use crate::grid::GridAction as G;
+        for a in [G::Open, G::Pair(0), G::Save] {
+            w.layouts.edit(2, a);
+        }
+        let t = std::time::Instant::now();
+        let late = r#"{"state":"frame"}"#;
+        w.rotate(true, t);
+        assert_eq!(w.outputs(800., 1280., 2., true).len(), 1);
+        assert!(!w.receive(55, 2, late));
+        w.rotate(false, t);
+        assert!(!w.receive(55, 2, late));
+        assert!(w.receive(55, 3, late));
     }
     #[test]
     fn two_streams_reject_stale_events_and_follow_rooms() {

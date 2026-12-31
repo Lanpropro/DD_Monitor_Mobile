@@ -1,0 +1,768 @@
+use super::*;
+use crate::audio::AudioAction;
+use crate::gestures::{drop_target, Command, GestureAction, Motion, Trigger, TRIGGERS};
+use crate::grid::Divider;
+use std::{cell::RefCell, rc::Rc, time::Instant};
+
+type Position = Point<Pixels>;
+
+#[derive(Clone, Copy)]
+enum Target {
+    Slot(usize),
+    Button(Action),
+    Boundary(Option<Divider>),
+}
+
+struct Press {
+    target: Target,
+    start: Position,
+    movement: Motion,
+    initial: f32,
+    hold: Option<Task<()>>,
+}
+
+struct Pair {
+    slot: usize,
+    start: Position,
+    at: Instant,
+    initial: f32,
+    ratio: f32,
+    moved: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Interaction {
+    buttons: Rc<RefCell<Vec<(Bounds<Pixels>, Action)>>>,
+    overlays: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    press: Option<Press>,
+    pending: Option<(usize, Position, Task<()>)>,
+    pair: Option<Pair>,
+    brightness: Option<f32>,
+    adjustment: Option<Command>,
+    feedback: Option<String>,
+}
+
+fn xy(p: Position) -> (f32, f32) {
+    (p.x.into(), p.y.into())
+}
+fn size(window: &Window) -> (f32, f32) {
+    let v = window.viewport_size();
+    (v.width.into(), v.height.into())
+}
+const DOUBLE: Duration = Duration::from_millis(300);
+
+impl Viewer {
+    // Measure the actual control rows in the paint pass, including narrow and inset tiles.
+    pub(super) fn gesture_guard(&self, action: Action, _: &Context<Self>) -> Canvas<()> {
+        let buttons = self.gesture.buttons.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, _, _| buttons.borrow_mut().push((bounds, action)),
+        )
+        .absolute()
+        .left_0()
+        .top_0()
+        .size_full()
+    }
+
+    pub(super) fn overlay_guard(&self) -> Canvas<()> {
+        let overlays = self.gesture.overlays.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, _, _| overlays.borrow_mut().push(bounds),
+        )
+        .absolute()
+        .left_0()
+        .top_0()
+        .size_full()
+    }
+
+    pub(super) fn gesture_events(&self, cx: &Context<Self>) -> impl IntoElement {
+        self.gesture.overlays.borrow_mut().clear();
+        self.gesture.buttons.borrow_mut().clear();
+        let finger = cx.listener(Self::finger);
+        let pinch = cx.listener(Self::pinch);
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .size_full()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |e: &TouchDragEvent, phase, w, cx| {
+                            if phase.bubble() {
+                                finger(e, w, cx);
+                            }
+                        });
+                        window.on_mouse_event(move |e: &PinchEvent, phase, w, cx| {
+                            if phase.bubble() {
+                                pinch(e, w, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .when_some(self.gesture.feedback.clone(), |node, text| {
+                node.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            surface()
+                                .bg(rgba(0x101114df))
+                                .px(px(20.))
+                                .h(px(48.))
+                                .child(label(text, 16., WHITE)),
+                        ),
+                )
+            })
+    }
+
+    // Hardware mouse fallback. Claimed touches do not produce synthetic mouse clicks.
+    pub(super) fn gesture_tile(&self, tile: Div, i: usize, cx: &Context<Self>) -> Div {
+        tile.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |v, e: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                v.wall_tap(i, e.position, cx);
+            }),
+        )
+    }
+
+    fn slot_at(&self, p: Position, window: &Window) -> Option<usize> {
+        let (x, y) = xy(p);
+        let (w, h) = size(window);
+        if self.wall.page != Page::Wall
+            || self.wall.overlay.is_some()
+            || self
+                .gesture
+                .overlays
+                .borrow()
+                .iter()
+                .any(|b| b.contains(&p))
+            || !(0.0..w).contains(&x)
+            || !(0.0..h).contains(&y)
+        {
+            return None;
+        }
+        if self.wall.fullscreen {
+            return self.wall.selected;
+        }
+        if self.visible
+            && (self.wall.tabs_cover_point(x, y, h, true)
+                || self.wall.dock == Dock::Drawer
+                    && (h - 91. ..h - 35.).contains(&y)
+                    && ((x - w / 2.).abs() <= 165. || (16.0..64.).contains(&x)))
+        {
+            return None;
+        }
+        let (nx, ny) = (x / w, y / self.wall.content_height(h, self.visible));
+        self.wall
+            .rectangles(self.wall.preset)
+            .iter()
+            .position(|r| nx >= r.x && nx < r.x + r.w && ny >= r.y && ny < r.y + r.h)
+    }
+
+    fn target_at(&self, p: Position, window: &Window) -> Option<Target> {
+        let i = self.slot_at(p, window)?;
+        if self.visible && Some(i) == self.wall.selected {
+            let buttons = self.gesture.buttons.borrow();
+            if let Some((_, a)) = buttons
+                .iter()
+                .filter(|(b, _)| b.contains(&p))
+                .max_by_key(|(_, a)| *a != Action::Stay)
+            {
+                return Some(Target::Button(*a));
+            }
+        }
+        if !self.wall.fullscreen {
+            let (x, y) = xy(p);
+            let (w, h) = size(window);
+            let h = self.wall.content_height(h, self.visible);
+            let layouts = &self.wall.layouts;
+            if layouts.hit_divider(self.wall.preset, x, y, w, h).is_some() {
+                return Some(Target::Boundary(layouts.divider(
+                    self.wall.preset,
+                    x,
+                    y,
+                    w,
+                    h,
+                )));
+            }
+        }
+        Some(Target::Slot(i))
+    }
+
+    pub(super) fn cancel_gesture(&mut self) {
+        self.gesture.pending = None;
+        if let Some(Press {
+            target: Target::Slot(i),
+            movement: Motion::Vertical,
+            initial,
+            ..
+        }) = self.gesture.press.take()
+        {
+            if self.gesture.feedback.is_some() {
+                let pct = (initial * 100.).round() as u8;
+                match self.gesture.adjustment {
+                    Some(Command::Volume) => {
+                        self.wall.act(Action::Audio(AudioAction::Volume(i, pct)))
+                    }
+                    Some(Command::Brightness) => {
+                        self.gesture.brightness = Some(initial);
+                        crate::video_bridge::brightness(initial);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        self.gesture.adjustment = None;
+        self.gesture.feedback = None;
+        self.drag = None;
+        if let Some(d) = self.divider.take() {
+            self.wall.layouts.cancel_divider(self.wall.preset, d);
+        }
+        if let Some(pair) = self.gesture.pair.take() {
+            if let Some(p) = &mut self.wall.slots[pair.slot] {
+                p.zoom = pair.initial;
+            }
+        }
+    }
+
+    fn run_command(&mut self, i: usize, command: Command, cx: &mut Context<Self>) {
+        if self.wall.page != Page::Wall
+            || self.wall.overlay.is_some()
+            || i >= self.wall.capacity()
+            || self.wall.slots[i].is_none()
+        {
+            return;
+        }
+        if command == Command::Controls && self.visible && self.wall.selected == Some(i) {
+            self.visible = false;
+            self.idle = None;
+            cx.notify();
+            return;
+        }
+        let action = match command {
+            Command::Controls => Action::Select(i),
+            Command::Fullscreen => Action::Fullscreen,
+            Command::Mute => Action::Audio(AudioAction::Mute(i)),
+            Command::Solo => Action::Audio(AudioAction::Solo(i)),
+            Command::Mixer => Action::Audio(AudioAction::Open),
+            Command::Pause => Action::Pause,
+            Command::Comments => Action::Gesture(GestureAction::Comments),
+            _ => {
+                self.wake(cx);
+                cx.notify();
+                return;
+            }
+        };
+        self.wall.selected = Some(i);
+        self.visible = true;
+        self.activate(action, cx);
+    }
+
+    fn wall_tap(&mut self, i: usize, p: Position, cx: &mut Context<Self>) {
+        if self.wall.slots[i].is_none() {
+            self.activate(
+                if self.visible {
+                    Action::Select(i)
+                } else {
+                    Action::Stay
+                },
+                cx,
+            );
+            return;
+        }
+        if let Some((old, q, _)) = self.gesture.pending.take() {
+            if old == i && (p - q).magnitude() <= 16. {
+                self.run_command(
+                    i,
+                    self.wall
+                        .bindings
+                        .get(self.wall.fullscreen, Trigger::Double),
+                    cx,
+                );
+                return;
+            }
+        }
+        // A hidden first tap only wakes and selects. Keep it eligible for a double tap.
+        let hidden = !self.visible;
+        if hidden {
+            self.activate(Action::Select(i), cx);
+        }
+        let single = self.wall.bindings.get(self.wall.fullscreen, Trigger::Tap);
+        let enabled = self
+            .wall
+            .bindings
+            .get(self.wall.fullscreen, Trigger::Double)
+            != Command::Off;
+        if !enabled {
+            if !hidden {
+                self.run_command(i, single, cx);
+            }
+            return;
+        }
+        self.gesture.pending = Some((
+            i,
+            p,
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DOUBLE).await;
+                let _ = this.update(cx, |v, cx| {
+                    v.gesture.pending = None;
+                    if !hidden && v.gesture.press.is_none() {
+                        v.run_command(i, single, cx);
+                    }
+                });
+            }),
+        ));
+    }
+
+    fn held(&mut self, cx: &mut Context<Self>) {
+        let Some(press) = self.gesture.press.take() else {
+            return;
+        };
+        self.gesture.pending = None;
+        let binding = |t| self.wall.bindings.get(self.wall.fullscreen, t);
+        match press.target {
+            Target::Boundary(d) => {
+                if binding(Trigger::Divider) == Command::Resize {
+                    self.divider = d;
+                }
+            }
+            Target::Slot(i) if self.wall.slots[i].is_some() => {
+                let cmd = binding(Trigger::Hold);
+                if cmd == Command::Move {
+                    self.drag = Some((i, Some(i)));
+                } else {
+                    self.run_command(i, cmd, cx);
+                    return;
+                }
+            }
+            Target::Button(action) => {
+                let command = match action {
+                    Action::Sound => binding(Trigger::Sound),
+                    Action::Comments => binding(Trigger::Comments),
+                    _ => Command::Off,
+                };
+                if let Some(i) = self.wall.selected {
+                    self.run_command(i, command, cx);
+                    return;
+                }
+            }
+            _ => (),
+        }
+        self.wake(cx);
+        cx.notify();
+    }
+
+    // Claim only wall contacts. This prevents GPUI from also synthesizing a tap or
+    // momentum scroll on release, including the remaining finger after a pinch.
+    fn finger(&mut self, e: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, h) = size(window);
+        let (x, y) = xy(e.position);
+        if e.phase == TouchPhase::Started {
+            let Some(target) = self.target_at(e.position, window) else {
+                return;
+            };
+            window.prevent_default();
+            self.idle = None;
+            let tuning = GestureTuning::default();
+            let hold = cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(tuning.long_press_duration)
+                    .await;
+                let _ = this.update(cx, |v, cx| v.held(cx));
+            });
+            let mut initial = 0.;
+            if let Target::Slot(i) = target {
+                initial = match self.wall.bindings.get(
+                    self.wall.fullscreen,
+                    if x < w / 2. {
+                        Trigger::Left
+                    } else {
+                        Trigger::Right
+                    },
+                ) {
+                    Command::Volume => self.wall.audio.volume(i) as f32 / 100.,
+                    _ => self.gesture.brightness.unwrap_or(0.5),
+                };
+            }
+            self.gesture.press = Some(Press {
+                target,
+                start: e.position,
+                movement: Motion::Pending,
+                hold: Some(hold),
+                initial,
+            });
+            return;
+        }
+        if e.phase == TouchPhase::Cancelled {
+            self.cancel_gesture();
+            self.wake(cx);
+            cx.notify();
+            return;
+        }
+        let ended = e.phase == TouchPhase::Ended;
+        if let Some(d) = self.divider {
+            let h = self.wall.content_height(h, self.visible);
+            self.wall
+                .layouts
+                .move_divider(self.wall.preset, d, x / w, y / h);
+            if ended {
+                self.divider = None;
+                self.persist();
+                self.wake(cx);
+                log::info!("divider updated");
+            }
+            cx.notify();
+            return;
+        }
+        if let Some((from, _)) = self.drag {
+            let target = drop_target(from, self.slot_at(e.position, window), false);
+            self.drag = Some((from, target));
+            if ended {
+                self.drag = None;
+                if let Some(to) = target {
+                    self.wall.swap(from, to);
+                    self.persist();
+                    log::info!("move {from} -> {to}");
+                }
+                self.wake(cx);
+            }
+            cx.notify();
+            return;
+        }
+        let Some(mut press) = self.gesture.press.take() else {
+            return;
+        };
+        let (sx, sy) = xy(press.start);
+        press
+            .movement
+            .update(x - sx, y - sy, GestureTuning::default().touch_slop.into());
+        if press.movement != Motion::Pending {
+            self.gesture.pending = None;
+            press.hold = None;
+        }
+        if let Target::Slot(i) = press.target {
+            if press.movement == Motion::Vertical && self.wall.slots[i].is_some() {
+                let value = (press.initial + (sy - y) * 1.4 / h).clamp(0., 1.);
+                let pct = (value * 100.).round() as u8;
+                let trigger = if sx < w / 2. {
+                    Trigger::Left
+                } else {
+                    Trigger::Right
+                };
+                let adjustment = self.wall.bindings.get(self.wall.fullscreen, trigger);
+                self.gesture.adjustment = Some(adjustment);
+                match adjustment {
+                    Command::Volume => {
+                        self.wall.act(Action::Audio(AudioAction::Volume(i, pct)));
+                        self.gesture.feedback = Some(format!("本路音量  {pct}%"));
+                    }
+                    Command::Brightness => {
+                        let value = value.max(0.01);
+                        self.gesture.brightness = Some(value);
+                        crate::video_bridge::brightness(value);
+                        self.gesture.feedback = Some(format!("观看亮度  {}%", pct.max(1)));
+                    }
+                    _ => (),
+                }
+                cx.notify();
+            }
+        }
+        if !ended {
+            self.gesture.press = Some(press);
+            return;
+        }
+        if press.movement == Motion::Pending {
+            match press.target {
+                Target::Slot(i) => {
+                    self.wall_tap(i, e.position, cx);
+                    return;
+                }
+                Target::Button(action) => {
+                    if matches!(self.target_at(e.position,window),Some(Target::Button(a)) if a==action)
+                    {
+                        self.activate(action, cx);
+                        return;
+                    }
+                }
+                Target::Boundary(_) => (),
+            }
+        }
+        self.gesture.adjustment = None;
+        if self.gesture.feedback.take().is_some() {
+            self.persist();
+        }
+        self.wake(cx);
+        cx.notify();
+    }
+
+    fn pinch(&mut self, e: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if e.phase == TouchPhase::Started {
+            if self.wall.page != Page::Wall || self.wall.overlay.is_some() {
+                return;
+            }
+            // The Android pinch event reports the midpoint of both fingers.
+            // Reject straddled tiles and secondary touches on a control.
+            let target = self.gesture.press.as_ref().and_then(|p| {
+                let Target::Slot(i) = p.target else {
+                    return None;
+                };
+                let other = e.position + (e.position - p.start);
+                matches!(self.target_at(other,window), Some(Target::Slot(j)) if i==j).then_some(i)
+            });
+            self.cancel_gesture();
+            self.wake(cx);
+            cx.notify();
+            let Some(slot) = target else {
+                return;
+            };
+            let Some(p) = self.wall.slots[slot] else {
+                return;
+            };
+            if self.slot_at(e.position, window) != Some(slot) {
+                return;
+            }
+            self.idle = None;
+            self.gesture.pair = Some(Pair {
+                slot,
+                start: e.position,
+                at: Instant::now(),
+                initial: p.zoom,
+                ratio: 1.,
+                moved: false,
+            });
+            return;
+        }
+        let Some(mut pair) = self.gesture.pair.take() else {
+            return;
+        };
+        pair.ratio *= 1. + e.delta;
+        pair.moved |= (pair.start - e.position).magnitude() > 8. || (pair.ratio - 1.).abs() > 0.05;
+        if pair.moved
+            && self.wall.bindings.get(self.wall.fullscreen, Trigger::Pinch) == Command::Zoom
+        {
+            let zoom = crate::gestures::zoom(pair.initial, pair.ratio);
+            if let Some(p) = &mut self.wall.slots[pair.slot] {
+                p.zoom = zoom;
+            }
+            self.gesture.feedback = Some(format!("缩放  {:.0}%", zoom * 100.));
+            cx.notify();
+        }
+        match e.phase {
+            TouchPhase::Moved => self.gesture.pair = Some(pair),
+            TouchPhase::Ended => {
+                self.gesture.feedback = None;
+                if !pair.moved && pair.at.elapsed() <= DOUBLE {
+                    self.run_command(
+                        pair.slot,
+                        self.wall.bindings.get(self.wall.fullscreen, Trigger::Pair),
+                        cx,
+                    );
+                } else {
+                    self.persist();
+                    self.wake(cx);
+                    cx.notify();
+                }
+            }
+            TouchPhase::Cancelled => {
+                if let Some(p) = &mut self.wall.slots[pair.slot] {
+                    p.zoom = pair.initial;
+                }
+                self.gesture.feedback = None;
+                self.wake(cx);
+                cx.notify();
+            }
+            _ => (),
+        }
+    }
+
+    pub(super) fn gesture_panel(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        let theme = Theme::new(self.wall.profile.prefs.light);
+        let bindings = &self.wall.bindings;
+        let state = &bindings.picker;
+        let w = (width - 40.).min(if state.comments { 400. } else { 560. });
+        let button = |name: &str, selected: bool, a: Action| {
+            tap(
+                div()
+                    .h(px(48.))
+                    .px(px(16.))
+                    .rounded(px(8.))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .bg(rgb(if selected { theme.selected } else { theme.card }))
+                    .child(label(
+                        name.to_owned(),
+                        15.,
+                        if selected { theme.accent } else { theme.text },
+                    )),
+                a,
+                cx,
+            )
+        };
+        let section = |title: &str, detail: &str, a: Action| {
+            tap(
+                theme
+                    .row()
+                    .rounded(px(8.))
+                    .child(label(title.to_owned(), 15., theme.text))
+                    .child(div().flex_1())
+                    .child(label(detail.to_owned(), 14., theme.muted))
+                    .child(icon("right", 16., theme.muted)),
+                a,
+                cx,
+            )
+        };
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(theme.heading(if state.comments {
+                "本路弹幕 · 演示"
+            } else {
+                "手势设置"
+            }))
+            .child(tap(
+                surface()
+                    .size(px(48.))
+                    .rounded_full()
+                    .bg(rgb(theme.card))
+                    .child(icon("close", 18., theme.text)),
+                Action::Dismiss,
+                cx,
+            ));
+        let mut panel = div()
+            .w(px(w))
+            .p(px(16.))
+            .rounded(px(16.))
+            .bg(rgb(theme.bg))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(head);
+        if state.comments {
+            let on = self
+                .wall
+                .selected
+                .and_then(|i| self.wall.slots[i])
+                .is_some_and(|p| p.comments);
+            panel = panel.child(tap(
+                theme
+                    .row()
+                    .rounded(px(8.))
+                    .child(label("显示演示弹幕", 15., theme.text))
+                    .child(div().flex_1())
+                    .child(toggle(on, false, theme)),
+                Action::Comments,
+                cx,
+            ));
+        } else {
+            let g = Action::Gesture;
+            let tabs = div()
+                .flex()
+                .gap(px(8.))
+                .items_center()
+                .child(button("多画面", !state.full, g(GestureAction::Mode(false))))
+                .child(button("单路全屏", state.full, g(GestureAction::Mode(true))))
+                .child(div().flex_1())
+                .child(button("恢复本模式默认", false, g(GestureAction::Reset)));
+            panel = panel.child(tabs);
+            let mut list = div().w_full().flex().flex_col().gap(px(4.));
+            if let Some(trigger) = state.selected {
+                let old = bindings.get(state.full, trigger);
+                let name = TRIGGERS[trigger as usize].1;
+                list = list.child(
+                    theme
+                        .row()
+                        .rounded(px(8.))
+                        .child(label(name, 15., theme.text))
+                        .child(div().flex_1())
+                        .child(label(format!("当前  {}", old.title()), 15., theme.muted)),
+                );
+                if let Some(next) = state.proposed {
+                    list = list
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .h(px(88.))
+                                .child(label(
+                                    format!("将「{}」替换为「{}」？", old.title(), next.title()),
+                                    16.,
+                                    theme.text,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(16.))
+                                .justify_center()
+                                .child(button("取消", false, g(GestureAction::Cancel)))
+                                .child(button("确认替换", true, g(GestureAction::Confirm))),
+                        );
+                } else {
+                    for &option in trigger.choices(state.full) {
+                        let row = theme
+                            .row()
+                            .rounded(px(8.))
+                            .child(label(option.title(), 15., theme.text))
+                            .child(div().flex_1())
+                            .when(old == option, |row| {
+                                row.child(icon("check", 18., theme.accent))
+                            });
+                        list = list.child(tap(row, g(GestureAction::Propose(option)), cx));
+                    }
+                    list = list.child(button("返回", false, g(GestureAction::Cancel)));
+                }
+            } else {
+                for (t, name) in TRIGGERS {
+                    if state.full && t == Trigger::Divider {
+                        continue;
+                    }
+                    list = list.child(section(
+                        name,
+                        bindings.get(state.full, t).title(),
+                        g(GestureAction::Pick(t)),
+                    ));
+                }
+            }
+            let key = SharedString::from(format!(
+                "gesture-{:?}-{:?}-{}",
+                state.selected, state.proposed, state.full
+            ));
+            panel = panel.child(
+                div()
+                    .id(key)
+                    .overflow_y_scroll()
+                    .w_full()
+                    .max_h(px((height - 200.).max(100.)))
+                    .child(list),
+            );
+        }
+        tap(
+            div()
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x00000094))
+                .child(tap(panel, Action::Stay, cx)),
+            Action::Dismiss,
+            cx,
+        )
+    }
+}

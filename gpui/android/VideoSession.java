@@ -4,12 +4,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.TextureView;
 import android.widget.FrameLayout;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -21,16 +24,25 @@ final class VideoSession implements Player.Listener {
     final int id, generation;
     private final TabletActivity activity;
     private final FrameLayout parent;
+    private final FrameLayout clip;
     private final TextureView texture;
+    private final StereoChannel channel = new StereoChannel();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long started = SystemClock.elapsedRealtime();
     private Future<?> lookup;
     private BiliSource source;
     private ExoPlayer player;
-    private boolean closed, paused, audible, active;
+    private boolean closed, paused, pagePause, audioOnly, active;
+    private float volume, zoom = 1;
+    private long room;
+    private int quality;
+    private boolean waiting;
+    private final Runnable checkRoom = () -> {
+        if (!closed && active && waiting) start(room,quality);
+    };
     private int x, y, width, height, cdn;
     private int liveRecoveries;
-    private boolean waitingForStill;
+    private boolean waitingForStill, restoreStillWhenVisible;
     private final Runnable clearRecoveryCount = () -> liveRecoveries = 0;
     private float aspect = 16f / 9f;
 
@@ -39,8 +51,10 @@ final class VideoSession implements Player.Listener {
         this.generation = generation;
         this.activity = activity;
         this.parent = parent;
+        clip = new FrameLayout(activity);
         texture = new TextureView(activity);
-        parent.addView(texture,1,1);
+        clip.addView(texture,1,1);
+        parent.addView(clip,1,1);
     }
 
     private void trace(String event) {
@@ -61,6 +75,10 @@ final class VideoSession implements Player.Listener {
     }
 
     void start(long room, int qn) {
+        waiting = false;
+        main.removeCallbacks(checkRoom);
+        this.room = room;
+        quality = qn;
         emit("checking");
         lookup = activity.resolver.submit(() -> {
             try {
@@ -68,8 +86,12 @@ final class VideoSession implements Player.Listener {
                 main.post(() -> {
                     if (closed) return;
                     if (result == null) {
+                        source = null;
+                        cdn = 0;
+                        waiting = true;
                         emit("waiting");
-                        main.postDelayed(() -> start(room,qn),60000);
+                        if (active) main.postDelayed(checkRoom,60000);
+                        activity.syncSound();
                         return;
                     }
                     source = result;
@@ -86,18 +108,21 @@ final class VideoSession implements Player.Listener {
     private void play() {
         if (player == null) {
             DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setUserAgent(BiliSource.PLAYER_UA);
-            player = new ExoPlayer.Builder(activity)
+            player = new ExoPlayer.Builder(activity,channel.renderers(activity))
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(activity).setDataSourceFactory(http)).build();
             player.addListener(this);
             player.setVideoTextureView(texture);
             trace("player="+System.identityHashCode(player));
         }
         emit("loading");
-        player.setVolume(audible ? 1 : 0);
+        // No audible output before the saved mix and shared focus are applied.
+        player.setVolume(0);
+        setTracks();
         player.setMediaItem(new MediaItem.Builder().setUri(source.urls.get(cdn))
             .setMimeType(source.hls ? MimeTypes.APPLICATION_M3U8 : MimeTypes.VIDEO_FLV).build());
         player.prepare();
         foreground(active);
+        activity.syncSound();
     }
 
     void update(JSONObject item, boolean foreground) throws Exception {
@@ -105,34 +130,90 @@ final class VideoSession implements Player.Listener {
         y = item.getInt("y");
         width = item.getInt("w");
         height = item.getInt("h");
+        zoom = (float)item.getDouble("zoom");
         fit();
+        boolean wasPagePaused = pagePause;
         paused = item.getBoolean("paused");
-        audible = item.getBoolean("audible");
-        if (player != null) player.setVolume(audible ? 1 : 0);
+        pagePause = item.getBoolean("pagePause");
+        volume = item.getBoolean("audible") ? item.getInt("volume") / 100f : 0;
+        channel.route = item.getString("channel");
+        boolean only = item.getBoolean("audioOnly");
+        if (only != audioOnly) {
+            audioOnly = only;
+            if (player != null) setTracks();
+        }
+        if (wasPagePaused && !pagePause && !paused && player != null && player.isCurrentMediaItemLive()) {
+            player.seekToDefaultPosition();
+        }
+        if (!paused) restoreStillWhenVisible = false;
+        if (paused && audioOnly) {
+            restoreStillWhenVisible = true;
+            waitingForStill = false;
+        }
+        if (active && width > 0 && restoreStillWhenVisible) restoreStill();
+        if (!wantsAudio()) allowSound(false);
         foreground(foreground);
     }
 
+    private void setTracks() {
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,audioOnly).build());
+        trace("videoDisabled="+audioOnly);
+    }
+
+    boolean wantsAudio() {
+        return active && !closed && !pagePause && !paused && volume > 0 &&
+            player != null && source != null && player.getPlayerError() == null;
+    }
+
+    void allowSound(boolean allowed) {
+        if (player == null) return;
+        float gain = allowed && wantsAudio() ? volume : 0;
+        if (player.getVolume() != gain) player.setVolume(gain);
+        trace("output="+player.getVolume()+" channel="+channel.route+" player="+System.identityHashCode(player));
+    }
+
     private void fit() {
-        int w = Math.max(1,Math.min(width,Math.round(height * aspect)));
-        int h = Math.max(1,Math.min(height,Math.round(width / aspect)));
-        FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(w,h);
-        bounds.leftMargin = x+(width-w)/2;
-        bounds.topMargin = y+(height-h)/2;
-        texture.setAlpha(width > 0 && height > 0 ? 1 : 0);
-        texture.setLayoutParams(bounds);
-        trace("rect="+bounds.leftMargin+","+bounds.topMargin+","+w+","+h);
+        // Hide the output without resizing the SurfaceTexture to a 1x1 buffer.
+        // A paused player may have no additional frame to submit when the wall returns.
+        if (width <= 0 || height <= 0) {
+            clip.setAlpha(0);
+            return;
+        }
+        int w = Math.max(1, Math.round(zoom * Math.min(width, height * aspect)));
+        int h = Math.max(1, Math.round(zoom * Math.min(height, width / aspect)));
+        FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(width,height);
+        bounds.leftMargin = x;
+        bounds.topMargin = y;
+        clip.setAlpha(1);
+        clip.setLayoutParams(bounds);
+        texture.setLayoutParams(new FrameLayout.LayoutParams(w,h,Gravity.CENTER));
+        trace("rect="+x+","+y+","+width+","+height+" image="+w+"x"+h);
     }
 
     void resumeOutput() {
-        // TextureView can lose its last buffer while the Activity is stopped.
-        // Seek without setting playWhenReady for a manually paused live room.
-        if (paused && player != null && player.isCurrentMediaItemLive()) {
+        if (paused) {
+            restoreStillWhenVisible = true;
+            if (width > 0) restoreStill();
+        }
+        foreground(true);
+    }
+
+    // Re-enable a still frame after releasing the video track or suspending the Activity.
+    // A manual pause must not set playWhenReady, even while restoring a lost buffer.
+    private void restoreStill() {
+        restoreStillWhenVisible = false;
+        if (source != null && player != null && player.isCurrentMediaItemLive()) {
             waitingForStill = true;
             player.seekToDefaultPosition();
             trace("restore paused output");
             main.postDelayed(() -> {
-                if (closed || !active || !paused || !waitingForStill || player.getPlayerError()!=null) return;
-                // Re-prepare a stalled output without resuming audio or video playback.
+                if (closed || !active || !paused || !waitingForStill || source == null
+                    || player.getPlayerError() != null) return;
+                if (width == 0 || audioOnly) {
+                    restoreStillWhenVisible = true;
+                    return;
+                }
                 trace("rebind paused output");
                 waitingForStill = false;
                 player.stop();
@@ -140,19 +221,24 @@ final class VideoSession implements Player.Listener {
                 player.prepare();
             }, 1300);
         }
-        foreground(true);
     }
 
     void foreground(boolean value) {
-        boolean resume = !active && value && !paused;
+        boolean resumed = !active && value;
         active = value;
+        if (!active) main.removeCallbacks(checkRoom);
+        if (resumed && waiting) checkRoom.run();
         if (!active || !paused) waitingForStill = false;
         if (player == null) return;
-        if (resume && player.isCurrentMediaItemLive()) player.seekToDefaultPosition();
-        player.setPlayWhenReady(active && !paused);
-        trace("foreground="+active+" paused="+paused+" audible="+audible);
+        if (resumed && source != null && !paused && !pagePause && player.isCurrentMediaItemLive()) player.seekToDefaultPosition();
+        player.setPlayWhenReady(active && !paused && !pagePause);
+        trace("foreground="+active+" paused="+paused+" pagePause="+pagePause+" audioOnly="+audioOnly);
     }
 
+    @Override public void onTracksChanged(Tracks tracks) {
+        trace("tracks audio="+tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+            +" video="+tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)+" player="+System.identityHashCode(player));
+    }
     @Override public void onVideoSizeChanged(VideoSize size) {
         if (size.width>0 && size.height>0) {
             aspect = size.width*size.pixelWidthHeightRatio/size.height;
@@ -161,28 +247,45 @@ final class VideoSession implements Player.Listener {
         }
     }
 
-    @Override public void onRenderedFirstFrame() { waitingForStill = false; emit("frame"); }
+    @Override public void onRenderedFirstFrame() {
+        waitingForStill = false;
+        trace("surface="+texture.isAvailable()+" view="+texture.getWidth()+"x"+texture.getHeight()
+            +" player="+System.identityHashCode(player));
+        emit("frame");
+    }
     @Override public void onIsPlayingChanged(boolean playing) {
         main.removeCallbacks(clearRecoveryCount);
         if (playing) main.postDelayed(clearRecoveryCount,30000);
         trace("playing="+playing+" audio="+(player.getAudioFormat()!=null)+" volume="+player.getVolume());
     }
     @Override public void onPlaybackStateChanged(int state) {
-        if (state==Player.STATE_ENDED) emit("error");
+        if (state==Player.STATE_ENDED && !closed) {
+            // Only an authoritative offline response may display the waiting state.
+            source = null;
+            cdn = 0;
+            waiting = true;
+            emit("checking");
+            activity.syncSound();
+            if (active) main.postDelayed(checkRoom, 1000);
+        }
     }
     @Override public void onPlayerError(PlaybackException error) {
-        if (closed) return;
+        if (closed || source == null) return;
         trace("media error="+error.getErrorCodeName());
         if (error.errorCode==PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && liveRecoveries++ < 2) {
             main.postDelayed(() -> {
                 if (closed) return;
                 player.seekToDefaultPosition();
                 player.prepare();
+                activity.syncSound();
             }, 300L * liveRecoveries);
         } else if (++cdn < Math.min(source.urls.size(),3)) {
             main.postDelayed(() -> { if (!closed) play(); }, 500L * cdn);
         }
-        else emit("error");
+        else {
+            emit("error");
+            activity.syncSound();
+        }
     }
 
     void release() {
@@ -194,7 +297,7 @@ final class VideoSession implements Player.Listener {
             player.clearVideoTextureView(texture);
             player.release();
         }
-        parent.removeView(texture);
+        parent.removeView(clip);
         trace("released");
     }
 }

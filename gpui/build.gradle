@@ -10,6 +10,7 @@ android {
     defaultConfig {
         minSdk 26
         targetSdk 36
+        testInstrumentationRunner 'io.github.lanpropro.ddmonitor.gpui.TabletGestureTest'
     }
     sourceSets.main {
         manifest.srcFile 'AndroidManifest.xml'
