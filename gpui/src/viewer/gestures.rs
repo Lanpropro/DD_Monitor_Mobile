@@ -82,6 +82,15 @@ impl Viewer {
         self.gesture.buttons.borrow_mut().clear();
         let finger = cx.listener(Self::finger);
         let pinch = cx.listener(Self::pinch);
+        // Observe drags even over occluding sheets. A covered root hitbox
+        // cannot distinguish leaving the window from entering a dialog.
+        let moved = cx.listener(|v: &mut Viewer, e: &MouseMoveEvent, _, cx| {
+            if v.button_press
+                .is_some_and(|p| !p.near(e.position) || e.pressed_button != Some(MouseButton::Left))
+            {
+                v.cancel_button(cx);
+            }
+        });
         div()
             .absolute()
             .left_0()
@@ -91,6 +100,11 @@ impl Viewer {
                 canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
+                            if phase.capture() {
+                                moved(e, w, cx);
+                            }
+                        });
                         window.on_mouse_event(move |e: &TouchDragEvent, phase, w, cx| {
                             if phase.bubble() {
                                 finger(e, w, cx);
@@ -205,6 +219,7 @@ impl Viewer {
     }
 
     pub(super) fn cancel_gesture(&mut self) {
+        self.button_press = None;
         self.cancel_chat_drag();
         self.gesture.pending = None;
         if let Some(Press {

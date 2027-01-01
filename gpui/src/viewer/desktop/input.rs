@@ -147,14 +147,20 @@ impl Viewer {
         let action = |title: &'static str, accept: bool| {
             label(title, 15., if accept { WHITE } else { t.text })
                 .w(px(86.))
-                .h(px(38.))
+                .h(px(48.))
                 .rounded(px(8.))
                 .bg(rgb(if accept { 0x007da8 } else { t.bg }))
                 .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |v, _, _, cx| v.finish_prompt(accept, cx)),
-                )
+                .id(if accept {
+                    "prompt-confirm"
+                } else {
+                    "prompt-cancel"
+                })
+                .active(|s| s.opacity(0.76))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    cx.stop_propagation();
+                    v.finish_prompt(accept, cx)
+                }))
         };
         let cursor = p.byte(p.selected.end);
         let before = p.value[..cursor]

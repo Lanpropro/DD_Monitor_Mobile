@@ -49,6 +49,7 @@ pub enum FollowAction {
     Refresh,
     Retry,
     Reset,
+    ClearSearch,
     Group(Group),
     Status(Status),
     Sort(Sort),
@@ -150,12 +151,15 @@ impl Following {
     pub fn filter(&mut self) {
         self.visible = self.data.filtered(&self.query)
     }
+    pub fn clear_search(&mut self) {
+        self.query.clear();
+        self.filter()
+    }
     pub fn reset(&mut self) {
         self.data.group = Group::All;
         self.data.status = Status::All;
         self.data.platform.clear();
-        self.query.clear();
-        self.filter()
+        self.clear_search()
     }
     pub fn locate(&mut self, i: usize) {
         if !self.visible.contains(&i) {
@@ -378,6 +382,23 @@ mod tests {
         }
         f.filter();
         f
+    }
+    #[test]
+    fn clearing_search_keeps_other_filters_and_batch_order() {
+        let mut f = sample();
+        f.toggle(1);
+        f.data.group = Group::Folder(0);
+        f.data.platform = BILI.to_owned();
+        f.data.status = Status::Live;
+        f.query = "找不到".into();
+        f.filter();
+        assert!(f.visible.is_empty());
+        f.clear_search();
+        assert_eq!(f.visible.len(), 2);
+        assert_eq!(f.selected, [1]);
+        assert_eq!(f.data.status, Status::Live);
+        assert_eq!(f.data.platform, BILI);
+        assert_eq!(f.data.group, Group::Folder(0));
     }
     #[test]
     fn selection_and_query_independent_of_view_and_sort() {

@@ -86,14 +86,106 @@ pub(super) fn surface() -> Div {
         .bg(rgba(GLASS))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ButtonPress {
+    action: Action,
+    start: Point<Pixels>,
+    at: Instant,
+}
+
+impl ButtonPress {
+    pub(super) fn near(&self, point: Point<Pixels>) -> bool {
+        (point - self.start).magnitude() <= f64::from(GestureTuning::default().touch_slop)
+    }
+    fn released_on(&self, action: Action, point: Point<Pixels>) -> bool {
+        self.action == action && self.near(point)
+    }
+}
+
 pub(super) fn tap(node: Div, action: Action, cx: &Context<Viewer>) -> Div {
-    node.on_mouse_down(
-        MouseButton::Left,
-        cx.listener(move |view, _, _, cx| {
-            cx.stop_propagation();
-            view.activate(action, cx);
-        }),
+    // The nested button, card and backdrop may all share the pointer. Only
+    // the innermost one gets the press, and only its own release may commit.
+    let node = node
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                view.idle = None;
+                view.button_press = Some(ButtonPress {
+                    action,
+                    start: event.position,
+                    at: Instant::now(),
+                });
+                cx.notify();
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |view, event: &MouseUpEvent, _, cx| {
+                cx.stop_propagation();
+                if let Some(press) = view.button_press.take() {
+                    if press.released_on(action, event.position) {
+                        view.activate(action, cx);
+                    }
+                    view.wake(cx);
+                    cx.notify();
+                }
+            }),
+        );
+    if matches!(
+        action,
+        Action::Stay | Action::Dismiss | Action::Follow(F::Dismiss)
+    ) {
+        return node;
+    }
+    let viewer = cx.weak_entity();
+    node.cursor_pointer().child(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let Ok(Some(press)) = viewer.read_with(cx, |v, _| v.button_press) else {
+                    return;
+                };
+                if press.action != action || !bounds.contains(&press.start) {
+                    return;
+                }
+                // Only the visual feedback contracts, leaving the hitbox and layout intact.
+                let progress = (press.at.elapsed().as_secs_f32() / 0.12).min(1.);
+                let mut area = bounds;
+                if !cx.reduce_motion() {
+                    if progress < 1. {
+                        window.request_animation_frame();
+                    }
+                    let inset = 0.015 * progress;
+                    area.origin += point(bounds.size.width * inset, bounds.size.height * inset);
+                    area.size.width *= 1. - 2. * inset;
+                    area.size.height *= 1. - 2. * inset;
+                }
+                window.paint_quad(fill(area, rgba(0x00a1d62e)).corner_radii(px(8.)));
+            },
+        )
+        .absolute()
+        .left_0()
+        .top_0()
+        .size_full(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{point, px, Action, ButtonPress, Instant};
+
+    #[test]
+    fn release_requires_same_action_and_no_drag() {
+        let press = ButtonPress {
+            action: Action::Layouts,
+            start: point(px(10.), px(20.)),
+            at: Instant::now(),
+        };
+        assert!(press.released_on(Action::Layouts, point(px(12.), px(22.))));
+        assert!(!press.released_on(Action::Dismiss, press.start));
+        assert!(!press.released_on(Action::Layouts, point(px(48.), px(22.))));
+    }
 }
 
 pub(super) fn toggle(on: bool, animate: bool, t: Theme) -> Div {

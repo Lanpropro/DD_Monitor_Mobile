@@ -5,7 +5,15 @@ use std::rc::Rc;
 mod input;
 
 pub(super) fn motion_enabled() -> bool {
-    true
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+    };
+    let mut enabled = 0i32;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to this live stack variable.
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+    };
+    ok != 0 && enabled != 0
 }
 
 pub fn run_preview() {
@@ -42,6 +50,9 @@ pub fn run_preview() {
                     let view = Viewer::new(Some(root), cx);
                     window.focus(&view.desktop.focus, cx);
                     cx.observe_window_activation(window, |v: &mut Viewer, w, cx| {
+                        if !w.is_window_active() {
+                            v.cancel_button(cx);
+                        }
                         if !w.is_window_active() && v.desktop.down.take().is_some() {
                             v.cancel_gesture();
                             v.wake(cx);
@@ -185,6 +196,7 @@ impl Viewer {
                 let key = e.keystroke.key.as_str();
                 if matches!(key, "f6" | "f7" | "f8") {
                     v.cancel_gesture();
+                    v.cancel_button(cx);
                     v.desktop.down = None;
                     w.resize(presets(cx, key));
                     v.wake(cx);

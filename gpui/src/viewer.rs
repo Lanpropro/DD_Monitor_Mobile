@@ -103,6 +103,8 @@ struct Viewer {
     follow_press: Option<Task<()>>,
     photos: RefCell<follow_actions::Photos>,
     list: UniformListScrollHandle,
+    button_press: Option<ButtonPress>,
+    mine_scroll: mine::ProfileScroll,
     columns: Cell<usize>,
     anchor: Cell<Option<usize>>,
     last_output: String,
@@ -152,6 +154,7 @@ impl Viewer {
         if let Some(win) = jni::platform().and_then(|p| p.primary_window()) {
             win.set_transparent(true);
         }
+        cx.set_reduce_motion(wall.profile.prefs.reduced || !motion_enabled());
         let events = crate::video_bridge::connect();
         let saved = wall.encode().unwrap_or_default();
         Self::apply_orientation(&wall);
@@ -204,6 +207,7 @@ impl Viewer {
                                     view.refresh_next()
                                 }
                             } else if data == "background" {
+                                view.button_press = None;
                                 view.follows.foreground = false;
                                 view.notice_timer = None;
                                 view.monitor.notices.clear();
@@ -268,6 +272,8 @@ impl Viewer {
             follows: Following::new(data_dir.as_deref()),
             follow_press: None,
             list: UniformListScrollHandle::new(),
+            button_press: None,
+            mine_scroll: Default::default(),
             columns: Cell::new(1),
             anchor: Cell::new(None),
             photos: Default::default(),
@@ -402,6 +408,7 @@ impl Viewer {
         self.visible = true;
         self.idle = None;
         if self.wall.auto_hide
+            && self.button_press.is_none()
             && self.wall.page == Page::Wall
             && self.wall.overlay.is_none()
             && self.divider.is_none()
@@ -420,7 +427,15 @@ impl Viewer {
         }
     }
 
+    fn cancel_button(&mut self, cx: &mut Context<Self>) {
+        if self.button_press.take().is_some() {
+            self.wake(cx);
+            cx.notify();
+        }
+    }
+
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.button_press = None;
         if let Action::Transfer(edit) = action {
             self.edit_transfer(edit, cx);
             return;
@@ -539,11 +554,7 @@ impl Viewer {
             if matches!(action, Action::Profile(Edit::Sample)) {
                 self.animate_switch = true;
             }
-            if self.animate_switch
-                || (self.wall.dock == Dock::Tabs
-                    && self.wall.page != previous
-                    && self.wall.page != Page::Wall)
-            {
+            if self.animate_switch || self.wall.page != previous {
                 cx.set_reduce_motion(self.wall.profile.prefs.reduced || !motion_enabled());
             }
             if let (Action::Style(dock), Some(dir)) = (action, &self.data_dir) {
@@ -695,6 +706,7 @@ impl Viewer {
                 .rounded(px(10.))
                 .when(active, |e| e.font_weight(FontWeight::SEMIBOLD))
                 .when(active && !bar, |e| e.bg(rgba(0x00a1d62e)))
+                .when(active && bar, |e| e.bg(rgb(t.selected)))
                 .child(icon(glyph, 21., color))
                 .when(self.wall.profile.prefs.labels, |e| {
                     e.child(label(title, 15., color))
@@ -1198,29 +1210,40 @@ impl Viewer {
             .justify_center();
             if place {
                 if let Some(p) = self.wall.slots[i] {
+                    let cover = p
+                        .live
+                        .and_then(|id| self.follows.viewing(id))
+                        .and_then(|r| self.room_image(r, false));
                     #[cfg(feature = "developer-tools")]
-                    {
-                        box_ = box_.when(p.live.is_none() && !p.missing, |b| {
-                            b.child(
-                                img(self.art[p.room].clone())
+                    let cover = if p.live.is_none() && !p.missing {
+                        Some(self.art[p.room].clone())
+                    } else {
+                        cover
+                    };
+                    let text = if let Some(image) = cover {
+                        box_ = box_
+                            .child(
+                                img(image)
                                     .absolute()
                                     .size_full()
+                                    .rounded(px(4.))
                                     .object_fit(ObjectFit::Cover),
                             )
-                        });
-                    }
+                            .child(
+                                div()
+                                    .absolute()
+                                    .size_full()
+                                    .rounded(px(4.))
+                                    .bg(rgba(0x06090d96)),
+                            );
+                        WHITE
+                    } else {
+                        t.text
+                    };
                     box_ = box_.child(
-                        follows::clipped(
-                            self.room_name(&p),
-                            14.,
-                            if p.live.is_none() && !p.missing {
-                                WHITE
-                            } else {
-                                t.text
-                            },
-                        )
-                        .max_w(px((r.w * width - 16.).max(1.)))
-                        .font_weight(FontWeight::SEMIBOLD),
+                        follows::clipped(self.room_name(&p), 14., text)
+                            .max_w(px((r.w * width - 16.).max(1.)))
+                            .font_weight(FontWeight::SEMIBOLD),
                     );
                 } else {
                     box_ = box_.child(label("空位", 14., t.muted));
@@ -1551,7 +1574,7 @@ impl Render for Viewer {
         let body = if self.wall.page == Page::Wall || self.wall.drawer_open() {
             self.wall(w, self.wall.content_height(h, self.visible), cx)
                 .into_any_element()
-        } else if self.wall.dock == Dock::Tabs {
+        } else if !cx.reduce_motion() {
             let key = PAGES.iter().find(|p| p.0 == self.wall.page).unwrap().2;
             self.page(w, h, cx)
                 .with_animation(
@@ -1605,6 +1628,11 @@ impl Render for Viewer {
                 MouseButton::Left,
                 cx.listener(|view, _, _, cx| view.activate(Action::Stay, cx)),
             )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, _, _, cx| v.cancel_button(cx)),
+            )
+            .on_mouse_exit(cx.listener(|v, _, _, cx| v.cancel_button(cx)))
             .child(events)
             .when_some(
                 self.chat

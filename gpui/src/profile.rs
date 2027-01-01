@@ -44,6 +44,7 @@ pub const SETTINGS: [&str; 9] = [
 // Preserve detail IDs shared by shortcuts, Back, and the settings list.
 pub const SETTINGS_GROUPS: [std::ops::Range<usize>; 3] = [0..2, 2..6, 6..9];
 pub const MODULES: [&str; 3] = ["最近观看", "直播间组合", "经常观看"];
+pub const MODULE_LIMIT: u8 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Edit {
@@ -53,6 +54,7 @@ pub enum Edit {
     Customize,
     Move(usize),
     Toggle(usize),
+    SetLimit(usize, u8),
     Apply,
     Light,
     Labels,
@@ -80,6 +82,7 @@ pub struct Preferences {
     pub auto_picture: bool,
     pub order: [usize; 3],
     pub shown: [bool; 3],
+    pub limits: [u8; 3],
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -92,6 +95,7 @@ impl Default for Preferences {
             auto_picture: false,
             order: [0, 1, 2],
             shown: [true; 3],
+            limits: [12, 12, 16],
         }
     }
 }
@@ -136,6 +140,13 @@ impl Profile {
             Toggle(i) => {
                 if let Some(p) = &mut self.draft {
                     p.shown[i] = !p.shown[i]
+                }
+            }
+            SetLimit(m, count) => {
+                if let Some(draft) = &mut self.draft {
+                    if m < MODULES.len() && (1..=MODULE_LIMIT).contains(&count) {
+                        draft.limits[m] = count;
+                    }
                 }
             }
             Apply => {
@@ -195,6 +206,38 @@ mod tests {
         p.edit(Edit::Back);
         assert_eq!(p.section, Section::Home);
     }
+    #[test]
+    fn module_limits_follow_their_modules_and_commit_only_on_save() {
+        let mut p = Profile::default();
+        p.edit(Edit::SetLimit(0, 1));
+        p.edit(Edit::Customize);
+        p.edit(Edit::SetLimit(0, 3));
+        p.edit(Edit::Back);
+        assert_eq!(p.prefs.limits, [12, 12, 16]);
+        for edit in [
+            Edit::Customize,
+            Edit::SetLimit(0, 1),
+            Edit::Move(1),
+            Edit::SetLimit(1, MODULE_LIMIT),
+            Edit::Toggle(2),
+            Edit::SetLimit(2, 5),
+            Edit::SetLimit(1, 0),
+            Edit::SetLimit(0, MODULE_LIMIT + 1),
+            Edit::SetLimit(3, 1),
+            Edit::Apply,
+        ] {
+            p.edit(edit);
+        }
+        assert_eq!(p.prefs.order, [1, 0, 2]);
+        assert_eq!(p.prefs.limits, [1, MODULE_LIMIT, 5]);
+        assert!(!p.prefs.shown[2]);
+        p.edit(Edit::Customize);
+        p.edit(Edit::SetLimit(1, 2));
+        p.edit(Edit::Open(Section::Settings));
+        assert_eq!(p.prefs.limits, [1, MODULE_LIMIT, 5]);
+        assert_eq!(p.draft, None);
+    }
+
     #[test]
     fn grouped_settings_cover_each_detail_once_and_keep_back_in_the_same_column() {
         let ids: Vec<_> = SETTINGS_GROUPS.into_iter().flatten().collect();

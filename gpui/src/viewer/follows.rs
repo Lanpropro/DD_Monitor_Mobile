@@ -3,6 +3,28 @@ use crate::catalog::{Group, Room, Status, View};
 use crate::following::{Input, Panel};
 use std::ops::Range;
 
+#[cfg(test)]
+mod tests {
+    use super::{cover_width, View};
+    #[test]
+    fn small_tablet_roster_fits_two_rows_and_respects_explicit_columns() {
+        let w = cover_width(View::Cover, 0, 4, 1232., 528.);
+        assert_eq!(w, 908.);
+        assert_eq!((w - 12.) * 9. / 16. + 24., 528.);
+        assert_eq!(cover_width(View::Cover, 4, 4, 1232., 528.), 1232.);
+        assert_eq!(cover_width(View::List, 0, 4, 1232., 528.), 1232.);
+        assert_eq!(cover_width(View::Cover, 0, 7, 1232., 528.), 1232.);
+    }
+}
+
+fn cover_width(view: View, columns: usize, total: usize, width: f32, height: f32) -> f32 {
+    if view != View::Cover || columns != 0 || total > 4 || width < 720. {
+        return width;
+    }
+    // Two rows, each with a 12 px trailing gap, and one column gap.
+    ((height - 24.) * 16. / 9. + 12.).clamp(720., width.min(1100.))
+}
+
 pub(super) fn button(
     title: impl Into<SharedString>,
     action: F,
@@ -13,8 +35,8 @@ pub(super) fn button(
     tap(
         label(title, 14., if active { t.accent } else { t.text })
             .px(px(14.))
-            .h(px(46.))
-            .rounded(px(9.))
+            .h(px(48.))
+            .rounded(px(8.))
             .flex_shrink_0()
             .bg(rgb(if active { t.selected } else { t.card })),
         Action::Follow(action),
@@ -92,8 +114,22 @@ impl Viewer {
             self.anchor.set(None)
         }
     }
+    pub(super) fn room_image(&self, r: &Room, avatar: bool) -> Option<Arc<RenderImage>> {
+        #[cfg(target_os = "android")]
+        return self
+            .photos
+            .borrow_mut()
+            .get(if avatar { &r.avatar } else { &r.cover }, avatar);
+        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+        {
+            let _ = avatar;
+            (crate::video_bridge::FIRST..crate::video_bridge::FIRST + crate::model::ROOMS.len())
+                .contains(&r.id)
+                .then(|| self.desktop.art(r.id))
+        }
+    }
     pub(super) fn avatar(&self, r: &Room, side: f32) -> Div {
-        let face = self.photos.borrow_mut().get(&r.avatar, true);
+        let face = self.room_image(r, true);
         let circle = div()
             .size(px(side))
             .flex_shrink_0()
@@ -181,10 +217,7 @@ impl Viewer {
             .bg(rgb(t.card));
         if view == View::Cover {
             card = card.bg(rgb(0x1b2630));
-            #[cfg(target_os = "android")]
-            let photo = self.photos.borrow_mut().get(&r.cover, false);
-            #[cfg(all(target_os = "windows", feature = "windows-preview"))]
-            let photo = Some(self.desktop.art(r.id));
+            let photo = self.room_image(r, false);
             if let Some(photo) = photo {
                 card = card.child(
                     img(photo)
@@ -325,7 +358,7 @@ impl Viewer {
                 .absolute()
                 .right_0()
                 .top_0()
-                .size(px(46.))
+                .size(px(48.))
                 .flex()
                 .justify_center()
                 .items_center()
@@ -435,7 +468,7 @@ impl Viewer {
                 div()
                     .h(px(48.))
                     .pl(px(15.))
-                    .pr(px(12.))
+                    .pr(px(if f.query.is_empty() { 12. } else { 0. }))
                     .max_w(px(390.))
                     .min_w_0()
                     .overflow_hidden()
@@ -446,11 +479,34 @@ impl Viewer {
                     .rounded(px(12.))
                     .bg(rgb(t.rail))
                     .child(icon("search", 18., t.muted))
-                    .child(clipped(
-                        search,
-                        14.,
-                        if f.query.is_empty() { t.muted } else { t.text },
-                    )),
+                    .child(
+                        clipped(
+                            search,
+                            14.,
+                            if f.query.is_empty() { t.muted } else { t.text },
+                        )
+                        .min_w_0()
+                        .flex_1(),
+                    )
+                    .when(!f.query.is_empty(), |row| {
+                        row.child(tap(
+                            div()
+                                .size(px(48.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    surface()
+                                        .size(px(22.))
+                                        .rounded_full()
+                                        .bg(rgb(t.track))
+                                        .child(icon("close", 14., t.text)),
+                                ),
+                            Action::Follow(F::ClearSearch),
+                            cx,
+                        ))
+                    }),
                 Action::Follow(F::Prompt(Input::Search)),
                 cx,
             ))
@@ -673,13 +729,10 @@ impl Viewer {
             info = info.child(button("重试", F::Retry, true, t, cx))
         }
         if !f.visible.is_empty()
-            && (!f.query.is_empty()
-                || c.status != Status::All
-                || c.group != Group::All
-                || !c.platform.is_empty())
+            && (c.status != Status::All || c.group != Group::All || !c.platform.is_empty())
         {
             info = info.child(tap(
-                label("清除筛选", 14., t.accent).h(px(44.)),
+                label("重置全部筛选", 14., t.accent).h(px(44.)),
                 Action::Follow(F::Reset),
                 cx,
             ))
@@ -734,12 +787,19 @@ impl Viewer {
                     .child(if empty {
                         button("添加关注", F::Add, true, t, cx)
                     } else {
-                        button("清除筛选", F::Reset, true, t, cx)
+                        if f.query.is_empty() {
+                            button("重置全部筛选", F::Reset, true, t, cx)
+                        } else {
+                            button("清除搜索", F::ClearSearch, true, t, cx)
+                        }
                     }),
             );
         } else {
+            // Keep small rosters in two large 16:9 columns like the tablet mockup.
+            // Filtering does not resize cards. An explicit column count wins.
+            let width = cover_width(c.view, c.columns, c.entries.len(), width, height);
             let (ideal, min) = match c.view {
-                View::Cover => (345., 235.),
+                View::Cover => (485., 235.),
                 View::Compact => (337., 305.),
                 View::Avatar => (163., 150.),
                 View::List => (w, w),
@@ -747,7 +807,12 @@ impl Viewer {
             let cols = if c.view == View::List {
                 1
             } else if c.columns == 0 {
-                (width / ideal).round().max(1.) as usize
+                let minimum = if c.view == View::Cover && width >= 640. {
+                    2.
+                } else {
+                    1.
+                };
+                (width / ideal).round().max(minimum) as usize
             } else {
                 c.columns.min((width / min).floor().max(1.) as usize)
             };
@@ -787,7 +852,11 @@ impl Viewer {
             )
             .track_scroll(&self.list)
             .size_full();
-            page = page.child(at(pad, y, width, height).overflow_hidden().child(list))
+            page = page.child(
+                at((w - width) * 0.5, y, width, height)
+                    .overflow_hidden()
+                    .child(list),
+            )
         }
         if f.multi {
             let mut bar = at(pad, h - bottom - 56., width, 54.)

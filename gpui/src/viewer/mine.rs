@@ -2,6 +2,15 @@ use super::*;
 use crate::profile::{Section, MENU, MODULES, SETTINGS};
 use Edit::*;
 
+// GPUI drops per-element state when a tab is no longer mounted. Keep the
+// navigation positions in the viewer, never in the saved user preferences.
+#[derive(Default)]
+pub(super) struct ProfileScroll {
+    menu: ScrollHandle,
+    sections: RefCell<std::collections::HashMap<SharedString, ScrollHandle>>,
+    modules: [ScrollHandle; 3],
+}
+
 impl Viewer {
     pub(super) fn mine(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
         let p = &self.wall.profile;
@@ -74,21 +83,21 @@ impl Viewer {
                 });
             menu = menu.child(tap(item, Action::Profile(Open(key)), cx));
         }
-        let menu_top = if compact { 0. } else { 114. };
+        let menu_top = if compact { 0. } else { 136. };
         let sidebar = at(0., top, side, height)
             .bg(rgb(t.rail))
             .border_r_1()
             .border_color(rgb(t.line))
             .when(!compact, |e| {
                 e.child(tap(
-                    at(0., 0., side, 78.)
+                    at(0., 0., side, 88.)
                         .flex()
                         .items_center()
                         .px(px(20.))
                         .gap(px(14.))
                         .child(
                             div()
-                                .size(px(48.))
+                                .size(px(52.))
                                 .rounded_full()
                                 .bg(rgb(t.selected))
                                 .flex()
@@ -112,12 +121,16 @@ impl Viewer {
                                         18.,
                                         t.text,
                                     )
-                                    .max_w(px(side - 100.))
+                                    .max_w(px(side - 108.))
                                     .font_weight(FontWeight::SEMIBOLD),
                                 )
                                 .child(label(
                                     if self.accounts.user.current.is_empty() {
-                                        "本地观看 · 管理账号"
+                                        if cfg!(target_os = "windows") {
+                                            "离线预览 · 本地示例"
+                                        } else {
+                                            "本地观看 · 账号管理"
+                                        }
                                     } else {
                                         "B 站 · 管理账号"
                                     },
@@ -129,25 +142,46 @@ impl Viewer {
                     cx,
                 ))
                 .child(
-                    at(0., 78., side, 36.)
+                    at(0., 88., side, 48.)
                         .flex()
                         .items_center()
                         .justify_around()
-                        .child(label(
-                            format!("{} 本地关注", self.follows.data.entries.len()),
-                            13.,
-                            t.muted,
-                        ))
-                        .child(label(
-                            format!("{} 组合", self.follows.data.sets.entries.len()),
-                            13.,
-                            t.muted,
-                        )),
+                        .border_b_1()
+                        .border_color(rgb(t.line))
+                        .children(
+                            [
+                                (
+                                    self.follows.data.entries.len(),
+                                    "关注",
+                                    Action::Follow(F::Group(crate::catalog::Group::All)),
+                                ),
+                                (
+                                    self.follows.data.groups.len(),
+                                    "分组",
+                                    Action::Profile(Open(Section::Groups)),
+                                ),
+                                (
+                                    self.follows.data.sets.entries.len(),
+                                    "组合",
+                                    Action::Profile(Open(Section::Sets)),
+                                ),
+                            ]
+                            .map(|(count, name, action)| {
+                                tap(
+                                    label(format!("{count} {name}"), 13., t.muted)
+                                        .w(px(side / 3. - 1.))
+                                        .h(px(48.)),
+                                    action,
+                                    cx,
+                                )
+                            }),
+                        ),
                 )
             })
             .child(
                 at(0., menu_top, side, height - menu_top)
                     .id("mine-menu")
+                    .track_scroll(&self.mine_scroll.menu)
                     .overflow_y_scroll()
                     .child(menu),
             );
@@ -245,10 +279,22 @@ impl Viewer {
             p.draft.is_some(),
             self.transfer.scroll_key()
         ));
-        let body = at(side + inset, top + 64., width - 2. * inset, height - 64.)
-            .id(id)
-            .overflow_y_scroll()
-            .child(body);
+        let panel = at(side + inset, top + 64., width - 2. * inset, height - 64.)
+            .id(id.clone())
+            .when(!self.transfer.open(), |el| {
+                let mut positions = self.mine_scroll.sections.borrow_mut();
+                el.track_scroll(positions.entry(id).or_default())
+            })
+            .overflow_y_scroll();
+        let body = if let Some(detail) = p.detail.filter(|_| !cx.reduce_motion()) {
+            panel.child(body.with_animation(
+                ("settings-enter", detail),
+                Animation::new(Duration::from_millis(150)).with_easing(|t| 1. - (1. - t).powi(3)),
+                |body, t| body.relative().left(px(8. * (1. - t))),
+            ))
+        } else {
+            panel.child(body)
+        };
         div()
             .size_full()
             .bg(rgb(t.bg))
@@ -266,10 +312,7 @@ impl Viewer {
     ) -> Div {
         use super::follows::{clipped, elapsed};
         let r = &visit.room;
-        #[cfg(target_os = "android")]
-        let image = self.photos.borrow_mut().get(&r.cover, false);
-        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
-        let image = Some(self.desktop.art(r.id));
+        let image = self.room_image(r, false);
         let preview = div()
             .w(px(cw))
             .h(px(cw * 9. / 16.))
@@ -280,7 +323,12 @@ impl Viewer {
             .items_center()
             .justify_center();
         let preview = if let Some(cover) = image {
-            preview.child(img(cover).size_full().object_fit(ObjectFit::Cover))
+            preview.child(
+                img(cover)
+                    .size_full()
+                    .rounded(px(12.))
+                    .object_fit(ObjectFit::Cover),
+            )
         } else {
             preview.child(self.avatar(r, 56.))
         };
@@ -418,29 +466,56 @@ impl Viewer {
         };
         if let Some(draft) = p.draft {
             for (i, &m) in draft.order.iter().enumerate() {
-                body = body.child(
-                    t.row()
-                        .rounded(px(12.))
-                        .child(label(MODULES[m], 15., t.text))
-                        .child(div().flex_1())
-                        .child(tap(
-                            label(if i == 0 { "移至末尾" } else { "上移" }, 14., t.accent)
-                                .w(px(90.))
-                                .h(px(48.)),
-                            Action::Profile(Move(i)),
-                            cx,
-                        ))
-                        .child(tap(
-                            div()
-                                .w(px(52.))
-                                .h(px(48.))
-                                .flex()
-                                .items_center()
-                                .child(toggle(draft.shown[m], false, t)),
-                            Action::Profile(Toggle(m)),
-                            cx,
-                        )),
-                );
+                let count = draft.limits[m];
+                let step = |symbol: &'static str, next: u8| {
+                    let enabled = (1..=crate::profile::MODULE_LIMIT).contains(&next);
+                    let button =
+                        label(symbol, 21., if enabled { t.accent } else { t.muted }).size(px(48.));
+                    if enabled {
+                        tap(button, Action::Profile(SetLimit(m, next)), cx)
+                    } else {
+                        button.opacity(0.45)
+                    }
+                };
+                let limit = div()
+                    .flex()
+                    .items_center()
+                    .child(label("显示数量", 13., t.muted))
+                    .child(step("−", count - 1))
+                    .child(label(count.to_string(), 15., t.text).w(px(32.)))
+                    .child(step("+", count + 1));
+                let mut row = t
+                    .row()
+                    .when(w < 520., |e| e.px(px(12.)).gap(px(6.)))
+                    .child(label(MODULES[m], 15., t.text))
+                    .child(div().flex_1())
+                    .child(tap(
+                        label(if i == 0 { "移至末尾" } else { "上移" }, 14., t.accent)
+                            .w(px(90.))
+                            .h(px(48.)),
+                        Action::Profile(Move(i)),
+                        cx,
+                    ))
+                    .child(tap(
+                        div()
+                            .w(px(52.))
+                            .h(px(48.))
+                            .flex()
+                            .items_center()
+                            .child(toggle(draft.shown[m], false, t)),
+                        Action::Profile(Toggle(m)),
+                        cx,
+                    ));
+                if w < 520. {
+                    row = div()
+                        .flex()
+                        .flex_col()
+                        .child(row)
+                        .child(t.row().justify_end().child(limit));
+                } else {
+                    row = row.child(limit);
+                }
+                body = body.child(row.rounded(px(12.)).overflow_hidden().flex_shrink_0());
             }
             return body;
         }
@@ -736,6 +811,7 @@ impl Viewer {
                     if !p.prefs.shown[m] {
                         continue;
                     }
+                    let limit = usize::from(p.prefs.limits[m]);
                     let dest = match m {
                         0 => Action::Profile(Open(Section::History)),
                         1 => Action::Profile(Open(Section::Sets)),
@@ -778,7 +854,7 @@ impl Viewer {
                             .filter(|(_, e)| e.visits > 0)
                             .collect::<Vec<_>>();
                         entries.sort_by_key(|(_, e)| std::cmp::Reverse(e.visits));
-                        for (i, e) in entries.iter().take(16) {
+                        for (i, e) in entries.iter().take(limit) {
                             let card = div()
                                 .flex()
                                 .flex_col()
@@ -825,7 +901,7 @@ impl Viewer {
                         }
                     } else if m == 1 {
                         let sets = &self.follows.data.sets.entries;
-                        for s in sets.iter().take(12) {
+                        for s in sets.iter().take(limit) {
                             line =
                                 line.child(self.combo_card(s, ((w - 16.) * 0.5).max(270.), t, cx));
                         }
@@ -840,8 +916,8 @@ impl Viewer {
                             ));
                         }
                     } else {
-                        let cw = ((w - 32.) / 3.35).clamp(160., 300.);
-                        for visit in self.follows.data.history.recent.iter().take(12) {
+                        let cw = ((w - 32.) / 3.).clamp(160., 320.);
+                        for visit in self.follows.data.history.recent.iter().take(limit) {
                             line = line.child(self.recent_card(visit, cw, t, cx));
                         }
                         if self.follows.data.history.recent.is_empty() {
@@ -865,7 +941,11 @@ impl Viewer {
                             ))
                         }
                     }
-                    body = body.child(line.id(("mine-section", m)).overflow_x_scroll());
+                    body = body.child(
+                        line.id(("mine-section", m))
+                            .track_scroll(&self.mine_scroll.modules[m])
+                            .overflow_x_scroll(),
+                    );
                 }
                 if !p.prefs.shown.contains(&true) {
                     body = body.child(note("点右上角的铅笔图标，选择常用功能。"));

@@ -10,7 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 developer-tools = []
-windows-preview = ["dep:gpui_platform_windows", "dep:gpui", "dep:image", "dep:log", "dep:async-channel"]
+windows-preview = ["dep:gpui_platform_windows", "dep:gpui", "dep:image", "dep:log", "dep:async-channel", "dep:windows-sys"]
 
 [[bin]]
 name = "dd-preview"
@@ -23,6 +23,7 @@ gpui = { version = "=0.3.0", default-features = false, features = ["windows-mani
 image = { version = "0.25", default-features = false, optional = true }
 async-channel = { version = "2", optional = true }
 log = { version = "0.4", optional = true }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

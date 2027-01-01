@@ -557,6 +557,11 @@ impl Viewer {
                     self.refresh_follows()
                 }
             }
+            F::ClearSearch => {
+                self.follows.clear_search();
+                self.anchor.set(None);
+                self.list.scroll_to_item_strict(0, ScrollStrategy::Top);
+            }
             F::Reset => {
                 self.follows.reset();
                 filter = true

@@ -5,7 +5,9 @@ impl Viewer {
     // Both touch and mouse use these measured controls. Hit targets stay inside the tile.
     fn player_button(&self, node: Div, action: Action, cx: &Context<Self>) -> Div {
         tap(
+            // Paint the local contrast plate inside the 48 dp touch target.
             node.flex()
+                .relative()
                 .items_center()
                 .justify_center()
                 .h(px(48.))
@@ -27,7 +29,16 @@ impl Viewer {
         let status = &self.wall.status[p.room];
         let accent = Theme::new(false).accent;
         let button = |name: &str, a| {
-            self.player_button(div().w(px(48.)).child(icon(name, 21., WHITE)), a, cx)
+            self.player_button(
+                div().w(px(48.)).child(
+                    surface()
+                        .size(px(38.))
+                        .rounded(px(8.))
+                        .child(icon(name, 21., WHITE)),
+                ),
+                a,
+                cx,
+            )
         };
         let row = || {
             div()
@@ -55,11 +66,13 @@ impl Viewer {
         let live = p.live.is_some() && status.state == "frame";
         let name = div()
             .flex()
+            .rounded(px(8.))
+            .bg(rgba(GLASS))
             .items_center()
             .gap(px(7.))
             .pl(px(6.))
             .pr(px(8.))
-            .h(px(48.))
+            .h(px(38.))
             .min_w(px(48.))
             .max_w(px(width - 190.))
             .overflow_hidden()
@@ -74,7 +87,13 @@ impl Viewer {
             })
             .when(width >= 448., |v| {
                 v.child(label(
-                    if p.live.is_some() { "B 站" } else { "本地" },
+                    if cfg!(target_os = "windows") {
+                        "示例"
+                    } else if p.live.is_some() {
+                        "B 站"
+                    } else {
+                        "本地"
+                    },
                     12.,
                     MUTED,
                 ))
@@ -88,7 +107,11 @@ impl Viewer {
                 v.child(icon("right", 13., MUTED))
             });
         let upper = row().top(px(top + 4.)).child(if let Some(id) = p.live {
-            self.player_button(name, Action::Follow(F::OnWall(canonical(id))), cx)
+            self.player_button(
+                div().child(name),
+                Action::Follow(F::OnWall(canonical(id))),
+                cx,
+            )
         } else {
             name
         });
@@ -102,9 +125,11 @@ impl Viewer {
             .child(
                 self.player_button(
                     div().w(px(72.)).child(
-                        follows::clipped(q.to_owned(), 14., WHITE)
-                            .max_w(px(70.))
-                            .font_weight(FontWeight::SEMIBOLD),
+                        surface().w(px(64.)).h(px(38.)).rounded(px(8.)).child(
+                            follows::clipped(q.to_owned(), 14., WHITE)
+                                .max_w(px(60.))
+                                .font_weight(FontWeight::SEMIBOLD),
+                        ),
                     ),
                     Action::QualityMenu,
                     cx,
@@ -114,12 +139,14 @@ impl Viewer {
             .child(button("close", Action::Remove));
         let audible = self.wall.audible(self.wall.selected.unwrap());
         let comments = div().w(px(48.)).child(
-            label("弹", 16., if p.comments { accent } else { WHITE })
-                .w(px(26.))
-                .h(px(22.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(rgb(if p.comments { accent } else { WHITE })),
+            surface().size(px(38.)).rounded(px(8.)).child(
+                label("弹", 16., if p.comments { accent } else { WHITE })
+                    .w(px(26.))
+                    .h(px(22.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(rgb(if p.comments { accent } else { WHITE })),
+            ),
         );
         let lower = row()
             .bottom(px(bottom))
@@ -134,11 +161,7 @@ impl Viewer {
             .child(div().flex_1())
             .child(self.player_button(comments, Action::Comments, cx))
             .when(width >= 305., |v| {
-                v.child(self.player_button(
-                    div().w(px(48.)).child(icon("filter", 19., WHITE)),
-                    Action::Gesture(GestureAction::Comments),
-                    cx,
-                ))
+                v.child(button("filter", Action::Gesture(GestureAction::Comments)))
             })
             .child(button(
                 if self.wall.fullscreen {
