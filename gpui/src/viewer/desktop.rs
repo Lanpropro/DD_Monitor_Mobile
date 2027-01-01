@@ -57,6 +57,11 @@ pub fn run_preview() {
                     window.focus(&view.desktop.focus, cx);
                     cx.observe_window_activation(window, |v: &mut Viewer, w, cx| {
                         if !w.is_window_active() {
+                            if v.volume_open() {
+                                v.stop_volume();
+                                v.wake(cx);
+                                cx.notify();
+                            }
                             v.cancel_button(cx);
                         }
                         if !w.is_window_active() && v.desktop.down.take().is_some() {

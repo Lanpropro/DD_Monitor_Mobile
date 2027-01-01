@@ -37,6 +37,8 @@ struct Snapshot {
     audio: Audio,
     bindings: Bindings,
     #[serde(default)]
+    volume_gestures: bool,
+    #[serde(default)]
     policy: crate::policy::Policy,
 }
 
@@ -68,6 +70,7 @@ impl Wall {
             rotation: self.rotation.clone(),
             audio: self.audio.clone(),
             bindings: self.bindings.clone(),
+            volume_gestures: true,
             policy: self.policy,
         };
         Ok(serde_json::to_vec(&data)?)
@@ -102,6 +105,9 @@ impl Wall {
             policy: data.policy,
             ..Default::default()
         };
+        if !data.volume_gestures {
+            wall.bindings.upgrade_volume_defaults();
+        }
         for (i, entry) in data.slots.into_iter().enumerate() {
             let Some(e) = entry else { continue };
             let mut p = match e.room {

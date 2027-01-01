@@ -79,7 +79,8 @@ impl Trigger {
                 }
             }
             Self::Hold if !full => &[Move, Solo, Pause, Mute, Mixer, Off],
-            Self::Sound | Self::Comments => &[Mixer, Comments, Solo, Mute, Off],
+            Self::Sound => &[Volume, Mixer, Comments, Solo, Mute, Off],
+            Self::Comments => &[Mixer, Comments, Solo, Mute, Off],
             Self::Tap => &[Controls, Pause, Fullscreen, Mute, Solo],
             _ => &[Fullscreen, Controls, Pause, Mute, Solo, Mixer, Off],
         }
@@ -104,11 +105,11 @@ fn defaults(full: bool) -> Map {
     use Command::*;
     if full {
         [
-            Controls, Fullscreen, Off, Brightness, Volume, Zoom, Mute, Mixer, Comments, Off,
+            Controls, Fullscreen, Off, Brightness, Volume, Zoom, Mute, Volume, Comments, Off,
         ]
     } else {
         [
-            Controls, Fullscreen, Move, Off, Off, Off, Solo, Mixer, Comments, Resize,
+            Controls, Fullscreen, Move, Volume, Volume, Off, Solo, Volume, Comments, Resize,
         ]
     }
 }
@@ -138,6 +139,21 @@ impl Default for Bindings {
 }
 
 impl Bindings {
+    // Upgrade only entire legacy default maps. A user-edited mode stays intact.
+    pub(crate) fn upgrade_volume_defaults(&mut self) {
+        for full in [false, true] {
+            let mut old = defaults(full);
+            old[Trigger::Sound as usize] = Command::Mixer;
+            if !full {
+                old[Trigger::Left as usize] = Command::Off;
+                old[Trigger::Right as usize] = Command::Off;
+            }
+            if self.modes[full as usize] == old {
+                self.modes[full as usize] = defaults(full);
+            }
+        }
+    }
+
     pub fn get(&self, full: bool, trigger: Trigger) -> Command {
         self.modes[full as usize][trigger as usize]
     }
@@ -244,6 +260,10 @@ mod tests {
         assert!(b.valid());
         assert_eq!(b.get(false, Trigger::Hold), Command::Move);
         assert_eq!(b.get(true, Trigger::Right), Command::Volume);
+        for t in [Trigger::Left, Trigger::Right, Trigger::Sound] {
+            assert_eq!(b.get(false, t), Command::Volume);
+        }
+        assert_eq!(b.get(true, Trigger::Sound), Command::Volume);
         assert_eq!(b.get(false, Trigger::Pair), Command::Solo);
         assert_eq!(b.get(true, Trigger::Pair), Command::Mute);
         b.act(GestureAction::Open, false);
@@ -269,6 +289,20 @@ mod tests {
         b.act(GestureAction::Mode(false), false);
         b.act(GestureAction::Reset, false);
         assert_eq!(b, Bindings::default());
+    }
+
+    #[test]
+    fn only_unmodified_legacy_modes_get_the_new_volume_controls() {
+        let mut b = Bindings::default();
+        b.modes[0][Trigger::Sound as usize] = Command::Mixer;
+        b.modes[0][Trigger::Left as usize] = Command::Off;
+        b.modes[0][Trigger::Right as usize] = Command::Off;
+        b.modes[1][Trigger::Sound as usize] = Command::Mixer;
+        b.modes[1][Trigger::Double as usize] = Command::Pause;
+        b.upgrade_volume_defaults();
+        assert_eq!(b.modes[0], defaults(false));
+        assert_eq!(b.get(true, Trigger::Sound), Command::Mixer);
+        assert_eq!(b.get(true, Trigger::Double), Command::Pause);
     }
 
     #[test]

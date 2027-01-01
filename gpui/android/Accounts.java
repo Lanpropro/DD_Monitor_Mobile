@@ -264,21 +264,20 @@ final class Accounts {
         field.setText(draft.text);
         field.setSelection(field.length());
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         box.addView(field);
         CheckBox confirm=new CheckBox(host);
         confirm.setText(warning+"我已核对本次使用的身份和房间");
         if(draft.check) box.addView(confirm);
         TextView status=new TextView(host);
-        status.setText("只在点「发送」后提交一次。草稿在本次使用中保留。");
+        status.setText("只在点键盘「发送」后提交一次。草稿在本次使用中保留。");
         box.addView(status);
         AlertDialog editor=show(new Builder(host).setTitle("发送弹幕").setView(box)
             .setNegativeButton("返回",null)
-            .setNeutralButton("去 B 站",(d,i)->openRoom(source,generation,room))
-            .setPositiveButton("发送",null));
+            .setNeutralButton("去 B 站",(d,i)->openRoom(source,generation,room)));
         editor.setOnDismissListener(d->{ draft.text=field.getText().toString(); drafts.keep(draft); });
-        editor.getButton(-1).setOnClickListener(v->{
-            if(busy) return;
+        Runnable submit=()->{
+            if(busy || !editor.isShowing() || !field.isEnabled()) return;
             draft.text=field.getText().toString().trim();
             if(!host.canPost(source,generation,room) || user!=identity || !(user==null
                 ?drafts.begin(draft,book,source,generation,confirm.isChecked())
@@ -287,7 +286,6 @@ final class Accounts {
                 return;
             }
             editor.setCancelable(false);
-            editor.getButton(-1).setEnabled(false);
             editor.getButton(-2).setEnabled(false);
             editor.getButton(-3).setEnabled(false);
             field.setEnabled(false);
@@ -295,7 +293,6 @@ final class Accounts {
             Consumer<String> failure=message->{
                 drafts.finish(false);
                 editor.setCancelable(true);
-                editor.getButton(-1).setEnabled(true);
                 editor.getButton(-2).setEnabled(true);
                 editor.getButton(-3).setEnabled(true);
                 field.setEnabled(true);
@@ -314,6 +311,11 @@ final class Accounts {
                     result,failure);
             } else run(()->drafts.submit(api),result,
                 message->failure.accept(EXPIRED.equals(message)?message:"无法确认发送结果，请先检查直播间"));
+        };
+        field.setOnEditorActionListener((v,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEND) return false;
+            submit.run();
+            return true;
         });
         editor.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         field.requestFocus();

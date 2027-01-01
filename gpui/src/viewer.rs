@@ -181,7 +181,9 @@ impl Viewer {
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
                         } else if id == 0 {
-                            if let Some(hour) = data.strip_prefix("local-hour:") {
+                            if let Some(step) = data.strip_prefix("volume-key:") {
+                                view.volume_key(step, cx);
+                            } else if let Some(hour) = data.strip_prefix("local-hour:") {
                                 if let Ok(n) = hour.parse::<u8>() {
                                     view.monitor.hour = n;
                                 }
@@ -221,6 +223,7 @@ impl Viewer {
                                     view.refresh_next()
                                 }
                             } else if data == "background" {
+                                view.stop_volume();
                                 view.button_press = None;
                                 view.follows.foreground = false;
                                 view.notice_timer = None;
@@ -429,6 +432,7 @@ impl Viewer {
         self.visible = true;
         self.idle = None;
         if self.wall.auto_hide
+            && !self.volume_open()
             && self.button_press.is_none()
             && self.wall.page == Page::Wall
             && self.wall.overlay.is_none()
@@ -924,6 +928,26 @@ impl Viewer {
                         cx,
                     )),
             );
+        }
+        if let Some(text) = self.swipe_volume(i) {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        surface()
+                            .bg(rgba(0x101114df))
+                            .px(px(16.))
+                            .h(px(48.))
+                            .child(label(text.to_owned(), 15., WHITE)),
+                    ),
+            );
+        }
+        if self.adjusting_volume(i) {
+            tile = tile.child(self.volume_popup(i, width));
         }
         if target {
             tile = tile.child(

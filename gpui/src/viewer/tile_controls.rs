@@ -11,11 +11,9 @@ const PREVIEW: &str = "Windows 预览暂不支持发送弹幕";
 const EDGE: f32 = 6.;
 const GAP: f32 = 8.;
 const BUTTON: f32 = 48.;
-const SEND: f32 = 52.;
-const REC: f32 = 64.;
+const REC: f32 = 48.;
 
 struct BottomBar {
-    track: f32,
     left: f32,
     right: f32,
     composer: f32,
@@ -27,21 +25,12 @@ impl BottomBar {
         // Give up the secondary tools before compressing the playback controls.
         let inner = width - 2. * (EDGE + GAP);
         let base = 5. * BUTTON;
-        let min_input = BUTTON + SEND;
-        let min_volume = 64. + 32.;
-        let extras = inner >= base + min_volume + min_input + 2. * BUTTON + REC;
+        let min_input = BUTTON;
+        let extras = inner >= base + min_input + 2. * BUTTON + REC;
         let right = 3. * BUTTON + if extras { REC } else { 0. };
-        let budget = inner - base - min_input - if extras { 2. * BUTTON + REC } else { 0. };
-        let track = if budget >= min_volume {
-            // Give the short placeholder a little more room in four-way splits.
-            (budget - 32. - 20.).clamp(64., 104.)
-        } else {
-            0.
-        };
-        let left = 2. * BUTTON + if track > 0. { track + 32. } else { 0. };
+        let left = 2. * BUTTON;
         let room = inner - left - right;
         Self {
-            track,
             left,
             right,
             composer: if room >= min_input {
@@ -282,6 +271,29 @@ impl Viewer {
             )
     }
 
+    pub(super) fn volume_popup(&self, slot: usize, width: f32) -> Div {
+        let level = self.wall.audio.volume(slot);
+        let track = (width - 40.).clamp(48., 176.);
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .rounded(px(12.))
+                    .bg(rgba(0x101114e6))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .px(px(12.))
+                    .pt(px(10.))
+                    .child(label(format!("本路音量  {level}%"), 15., WHITE))
+                    .child(self.volume_track(track, level)),
+            )
+    }
+
     fn audio_controls(&self, p: Preview, slot: usize, bar: &BottomBar, cx: &Context<Self>) -> Div {
         use crate::audio::Channel;
         let audible = self.wall.audible(slot);
@@ -307,7 +319,18 @@ impl Viewer {
         } else {
             div().child(icon("mute", 24., MUTED))
         };
-        let level = self.wall.audio.volume(slot);
+        let sound = if self.adjusting_volume(slot) {
+            div()
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(rgb(BLUE))
+                .child(icon(if audible { "speaker" } else { "mute" }, 24., WHITE))
+        } else {
+            sound
+        };
         let button = |node, title, action| self.bottom_button(node, BUTTON, title, action, cx);
         self.bottom_group(bar.left, cx)
             .child(button(
@@ -320,15 +343,6 @@ impl Viewer {
                 if audible { "静音" } else { "开启声音" },
                 Action::Sound,
             ))
-            .when(bar.track > 0., |v| {
-                v.child(self.volume_track(bar.track, level)).child(
-                    label(level.to_string(), 13., WHITE)
-                        .w(px(32.))
-                        .pr(px(5.))
-                        .relative()
-                        .top(px(6.)),
-                )
-            })
     }
 
     fn bottom_button(
@@ -366,15 +380,13 @@ impl Viewer {
         let text = match action {
             Action::Unavailable(message) => message,
             _ if self.accounts.user.current.is_empty() => "去 B 站发言",
-            _ => "输入弹幕，确认后发送",
+            _ => "输入弹幕，使用键盘发送",
         };
-        let field = bar.composer - SEND - if bar.extras { 2. * BUTTON } else { 0. };
+        let field = bar.composer - if bar.extras { 2. * BUTTON } else { 0. };
         let placeholder = if field < 56. {
             "弹幕"
-        } else if field < 174. {
-            "输入弹幕"
         } else {
-            "输入弹幕，确认后发送"
+            "输入弹幕"
         };
         let button = |node, w, title, action| self.bottom_button(node, w, title, action, cx);
         self.bottom_group(bar.composer, cx)
@@ -400,21 +412,6 @@ impl Viewer {
                     Action::Unavailable(GIFT),
                 ))
             })
-            .child(button(
-                label("发送", 13., color)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .w(px(46.))
-                    .h(px(26.))
-                    .rounded(px(7.))
-                    .bg(rgba(if enabled { 0x00a1d6bb } else { 0x414750c0 })),
-                SEND,
-                if enabled {
-                    "编辑并确认发送弹幕"
-                } else {
-                    "发送弹幕暂不可用"
-                },
-                action,
-            ))
     }
 
     fn viewing_controls(&self, p: Preview, bar: &BottomBar, cx: &Context<Self>) -> Div {
@@ -450,8 +447,7 @@ impl Viewer {
                         .items_center()
                         .gap(px(3.))
                         .child(div().rounded_full().size(px(6.)).bg(rgb(DISABLED)))
-                        .child(label("REC", 13., DISABLED).font_weight(FontWeight::SEMIBOLD))
-                        .child(icon("right", 14., DISABLED)),
+                        .child(label("REC", 13., DISABLED).font_weight(FontWeight::SEMIBOLD)),
                     REC,
                     RECORD,
                     Action::Unavailable(RECORD),
@@ -551,7 +547,7 @@ impl Viewer {
 
 #[cfg(test)]
 mod tests {
-    use super::{compose_action, elapsed, video_edges, Action, BottomBar, BUTTON, EDGE, GAP, SEND};
+    use super::{compose_action, elapsed, video_edges, Action, BottomBar, BUTTON, EDGE, GAP};
 
     #[test]
     fn video_insets_preserve_safe_areas_and_room_for_buttons() {
@@ -566,10 +562,10 @@ mod tests {
         for w in 280..=1600 {
             let b = BottomBar::new(w as f32);
             assert!(b.left + b.right + b.composer + 2. * (EDGE + GAP) <= w as f32);
-            assert!(b.track == 0. || b.track >= 64.);
-            assert!(b.composer == 0. || b.composer >= BUTTON + SEND);
+            assert_eq!(b.left, 2. * BUTTON);
+            assert!(b.composer == 0. || b.composer >= BUTTON);
             if b.extras {
-                assert!(b.composer >= 2. * BUTTON + SEND + 48.);
+                assert!(b.composer >= 3. * BUTTON);
             }
         }
         assert!(!BottomBar::new(320.).extras);

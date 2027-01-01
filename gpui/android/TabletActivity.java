@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.util.Log;
@@ -126,9 +127,46 @@ public final class TabletActivity extends NativeActivity {
         return active && !screenOff && !picture.open() && s!=null && s.generation==generation && s.chatRoom==room;
     }
 
+    // The viewer owns the short-lived target. Never change the system volume in this mode.
+    private String volumeTarget;
+    private int capturedKeys;
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        int code=event.getKeyCode();
+        int bit=code==KeyEvent.KEYCODE_VOLUME_UP?1:code==KeyEvent.KEYCODE_VOLUME_DOWN?2:0;
+        if(bit==0) return super.dispatchKeyEvent(event);
+        if(event.getAction()==KeyEvent.ACTION_UP && (capturedKeys & bit)!=0) {
+            capturedKeys &= ~bit;
+            return true;
+        }
+        if(event.getAction()==KeyEvent.ACTION_DOWN) {
+            if(event.getRepeatCount()==0) capturedKeys &= ~bit;
+            if(active && !screenOff && !picture.open() && hasWindowFocus() && volumeTarget!=null) {
+                capturedKeys |= bit;
+                signal(0,0,"volume-key:"+volumeTarget+(bit==1?":up":":down"));
+                return true;
+            }
+            if((capturedKeys & bit)!=0) return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(!focused && volumeTarget!=null) {
+            volumeTarget=null;
+            signal(0,0,"cancel");
+        }
+    }
+
     public void tabletCommand(String data) {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing()) return;
+            if (data.startsWith("volume-target:")) {
+                String token=data.substring("volume-target:".length());
+                volumeTarget=active && hasWindowFocus() && !"0".equals(token)?token:null;
+                return;
+            }
             if ("local-hour".equals(data)) {
                 signal(0,0,"local-hour:"+java.time.LocalTime.now().getHour());
                 return;
@@ -175,6 +213,7 @@ public final class TabletActivity extends NativeActivity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         diagnostics = new Diagnostics(this,sessions.values());
         connectivity = getSystemService(ConnectivityManager.class);
         online = connectivity.getActiveNetwork() != null;
@@ -318,6 +357,8 @@ public final class TabletActivity extends NativeActivity {
     }
 
     @Override protected void onPause() {
+        volumeTarget=null;
+        capturedKeys=0;
         signal(0, 0, "cancel");
         signal(0, 0, "background");
         active = false;
