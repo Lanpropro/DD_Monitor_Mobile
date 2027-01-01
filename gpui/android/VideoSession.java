@@ -117,6 +117,7 @@ final class VideoSession implements Player.Listener {
         activity.diagnostics.state(session,slot,state);
         try {
             JSONObject event = new JSONObject().put("state",state);
+            if ("frame".equals(state)) event.put("aspect",aspect);
             if (source != null) event.put("current",source.current).put("qualities",source.qualities);
             TabletActivity.signal(id,generation,event.toString());
         } catch (org.json.JSONException e) {
@@ -432,7 +433,9 @@ final class VideoSession implements Player.Listener {
     }
     @Override public void onVideoSizeChanged(VideoSize size) {
         if (size.width>0 && size.height>0) {
+            float previous = aspect;
             aspect = size.width*size.pixelWidthHeightRatio/size.height;
+            if (renderedVideo && aspect != previous) emit("frame");
             trace("video="+size.width+"x"+size.height);
             fit();
         }

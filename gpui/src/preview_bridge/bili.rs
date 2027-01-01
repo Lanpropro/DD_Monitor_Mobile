@@ -180,6 +180,40 @@ pub(super) fn room(id: usize) -> Result<Room> {
     rows.pop().ok_or("unavailable")
 }
 
+pub(super) fn audience(room: u64, uid: u64) -> Result<Value> {
+    if !(1..=999_999_999_999).contains(&room) || uid == 0 || uid > i64::MAX as u64 {
+        return Err("error");
+    }
+    let data = request(&format!(
+        "/xlive/general-interface/v1/rank/getOnlineGoldRank?ruid={uid}&roomId={room}&page=1&pageSize=1"
+    ))?;
+    audience_result(room, uid, &data)
+}
+
+// Only the aggregate is public UI state. Never forward rank entries or ownInfo.
+fn audience_result(room: u64, uid: u64, data: &Value) -> Result<Value> {
+    let count = match &data["onlineNum"] {
+        Value::String(s) if s.bytes().all(|b| b.is_ascii_digit()) => s.parse::<i64>().ok(),
+        n => n.as_i64(),
+    }
+    .filter(|n| *n >= 0)
+    .ok_or("unavailable")?;
+    let text = data["onlineNumText"]
+        .as_str()
+        .filter(|s| {
+            let number = s.strip_suffix('+').unwrap_or(s);
+            let number = number.strip_suffix(['万', '亿']).unwrap_or(number);
+            let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+            s.chars().count() <= 16
+                && match number.split_once('.') {
+                    Some((a, b)) => digits(a) && digits(b),
+                    None => digits(number),
+                }
+        })
+        .map_or_else(|| count.to_string(), str::to_owned);
+    Ok(json!({"room":room,"uid":uid,"onlineNum":count,"onlineNumText":text}))
+}
+
 pub(super) fn batch(ids: &[usize]) -> Result<Value> {
     Ok(Value::Object(
         records(ids)?
@@ -299,6 +333,30 @@ mod tests {
         assert!(metadata(&[87], "88", &row, 3).is_none());
         assert!(public_image("https://i0.hdslb.com@other.test/bfs/a.jpg").is_none());
         assert!(public_image("https://i0.hdslb.com/bfs/../img.jpg").is_none());
+    }
+
+    #[test]
+    fn audience_returns_only_verified_counts_and_request_identity() {
+        let data = json!({"onlineNum":12345,"onlineNumText":"1.2万+",
+            "uid":50,"room":123,"OnlineRankItem":[{}],"ownInfo":{}});
+        assert_eq!(
+            audience_result(87, 26, &data).unwrap(),
+            json!({"room":87,"uid":26,"onlineNum":12345,"onlineNumText":"1.2万+"})
+        );
+        let zero =
+            audience_result(87, 26, &json!({"onlineNum":"0","onlineNumText":"invalid"})).unwrap();
+        assert_eq!(zero["onlineNum"], 0);
+        assert_eq!(zero["onlineNumText"], "0");
+        for invalid in [Value::Null, json!(-1), json!(1.5), json!("2+")] {
+            assert!(audience_result(
+                87,
+                26,
+                &json!({"onlineNum":invalid,"online":999,"watched_show":{}})
+            )
+            .is_err());
+        }
+        assert!(audience(0, 26).is_err());
+        assert!(audience(87, 0).is_err());
     }
 
     #[test]

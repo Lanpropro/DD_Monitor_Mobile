@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 pub struct Status {
     pub state: String,
     pub current: usize,
+    pub aspect: f32,
     pub choices: Vec<(usize, String)>,
 }
 impl Status {
@@ -119,6 +120,10 @@ impl Wall {
         choices.sort_by_key(|v| std::cmp::Reverse(v.0));
         self.status[p.room] = Status {
             state: state.into(),
+            aspect: event["aspect"]
+                .as_f64()
+                .filter(|a| a.is_finite() && *a > 0.)
+                .unwrap_or_default() as f32,
             current: event["current"].as_u64().unwrap_or(0) as usize,
             choices,
         };
@@ -213,9 +218,10 @@ mod tests {
         assert!(wall.receive(
             999,
             first.refreshes,
-            r#"{"state":"frame","current":150,"qualities":{"150":"高清","400":"蓝光"}}"#
+            r#"{"state":"frame","aspect":1.75,"current":150,"qualities":{"150":"高清","400":"蓝光"}}"#
         ));
         let actual = &wall.status[first.room];
+        assert_eq!(actual.aspect, 1.75);
         assert_eq!(actual.label(), "高清");
         assert_eq!(actual.quality_note(250), "请求 超清  ·  实际 高清");
         assert_eq!(actual.quality_note(150), "当前播放 · 高清");
@@ -225,6 +231,7 @@ mod tests {
         assert!(!wall.receive(999, first.refreshes, r#"{"state":"error"}"#));
         assert_eq!(wall.outputs(800., 500., 1., true)[1], untouched);
         assert_eq!(wall.status[first.room].current, 0);
+        assert_eq!(wall.status[first.room].aspect, 0.);
     }
     #[test]
     fn a_manual_pause_does_not_overlap_a_pending_reconnect() {

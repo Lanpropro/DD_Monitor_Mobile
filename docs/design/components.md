@@ -27,6 +27,7 @@
 
 - 平板工具图形通常为 18–22 逻辑像素，透明底，选中时加底色或标记。点击区按 48 × 48 设计，按下移出再释放不提交。Windows 悬停显示操作名。画质、分组、声道、保存和移除确认保留可读文字。
 - 面板、导航与直播墙共用 [design.rs](../../gpui/src/viewer/design.rs) 的按钮和按压反馈。画面内保留手势判定，长按声音或弹幕与普通点击分开。图标由 [artwork.rs](../../gpui/src/artwork.rs) 按名称和颜色缓存。
+- [直播画面控件](../../gpui/src/viewer/tile_controls.rs) 以桌面信息条和分组控制为准。信息条高 24，按钮底板高 26，使用 `#0D111776`，不铺满视频宽度。可见底板与 48 高的操作区分开。人数、笑脸和礼物按桌面 `info_rail.py`、`bili_interaction/emoticons.py`、`gift_popup.py` 的绘制路径实现。
 - 本次同步基线为 [桌面源码 020318a](https://github.com/Lanpropro/DD_Monitor_CE/tree/020318ab2adba014bc64f688a851440f5b723753)。两个仓库并列时，从移动仓根目录运行 `python gpui/tools/sync_desktop_icons.py --check` 核对。去掉 `--check` 可同步同一组资源，仓库不并列时追加桌面仓目录。脚本仅解析常量和读取 SVG、许可。正常构建直接使用随仓库提交的资源。
 
 新增插件页面复用控件库，布局自由，权限、错误、主题和交互反馈同宿主。

@@ -6,10 +6,62 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 type Position = Point<Pixels>;
 
+pub(super) const VOLUME_INSET: f32 = 9.;
+
+#[derive(Clone, Copy)]
+struct VolumeDrag {
+    slot: usize,
+    player: (usize, Option<usize>, usize),
+    bounds: Bounds<Pixels>,
+    initial: u8,
+}
+
+impl VolumeDrag {
+    fn player(wall: &Wall, slot: usize) -> Option<(usize, Option<usize>, usize)> {
+        wall.slots[slot].map(|p| (p.room, p.live, p.refreshes))
+    }
+
+    fn hit(wall: &Wall, bounds: Bounds<Pixels>, p: Position) -> Option<Self> {
+        let slot = wall.selected?;
+        if !bounds.contains(&p) || bounds.size.width <= px(VOLUME_INSET * 2.) {
+            return None;
+        }
+        Some(Self {
+            slot,
+            player: Self::player(wall, slot)?,
+            bounds,
+            initial: wall.audio.volume(slot),
+        })
+    }
+
+    fn cancel(self, wall: &mut Wall) {
+        if Self::player(wall, self.slot) == Some(self.player) {
+            wall.audio
+                .apply(AudioAction::Volume(self.slot, self.initial), wall.selected);
+        }
+    }
+
+    fn update(self, wall: &mut Wall, x: f32) -> bool {
+        if Self::player(wall, self.slot) != Some(self.player) {
+            return false;
+        }
+        if wall.selected != Some(self.slot) || wall.page != Page::Wall || wall.overlay.is_some() {
+            self.cancel(wall);
+            return false;
+        }
+        let start = f32::from(self.bounds.origin.x) + VOLUME_INSET;
+        let length = f32::from(self.bounds.size.width) - 2. * VOLUME_INSET;
+        let level = ((x - start) / length * 100.).clamp(0., 100.).round() as u8;
+        wall.act(Action::Audio(AudioAction::Volume(self.slot, level)));
+        true
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Target {
     Slot(usize),
     Button(Action),
+    Volume(VolumeDrag),
     Boundary(Option<Divider>),
 }
 
@@ -34,6 +86,7 @@ struct Pair {
 pub(super) struct Interaction {
     buttons: Rc<RefCell<Vec<(Bounds<Pixels>, Action)>>>,
     overlays: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    volume: Rc<Cell<Option<Bounds<Pixels>>>>,
     press: Option<Press>,
     pending: Option<(usize, Position, Task<()>)>,
     pair: Option<Pair>,
@@ -65,6 +118,18 @@ impl Viewer {
         .size_full()
     }
 
+    pub(super) fn volume_guard(&self) -> Canvas<()> {
+        let volume = self.gesture.volume.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, _, _| volume.set(Some(bounds)),
+        )
+        .absolute()
+        .left_0()
+        .top_0()
+        .size_full()
+    }
+
     pub(super) fn overlay_guard(&self) -> Canvas<()> {
         let overlays = self.gesture.overlays.clone();
         canvas(
@@ -80,6 +145,7 @@ impl Viewer {
     pub(super) fn gesture_events(&self, cx: &Context<Self>) -> impl IntoElement {
         self.gesture.overlays.borrow_mut().clear();
         self.gesture.buttons.borrow_mut().clear();
+        self.gesture.volume.set(None);
         let finger = cx.listener(Self::finger);
         let pinch = cx.listener(Self::pinch);
         // Observe drags even over occluding sheets. A covered root hitbox
@@ -191,6 +257,14 @@ impl Viewer {
     fn target_at(&self, p: Position, window: &Window) -> Option<Target> {
         let i = self.slot_at(p, window)?;
         if self.visible && Some(i) == self.wall.selected {
+            if let Some(drag) = self
+                .gesture
+                .volume
+                .get()
+                .and_then(|b| VolumeDrag::hit(&self.wall, b, p))
+            {
+                return Some(Target::Volume(drag));
+            }
             let buttons = self.gesture.buttons.borrow();
             if let Some((_, a)) = buttons
                 .iter()
@@ -222,14 +296,17 @@ impl Viewer {
         self.button_press = None;
         self.cancel_chat_drag();
         self.gesture.pending = None;
-        if let Some(Press {
-            target: Target::Slot(i),
-            movement: Motion::Vertical,
-            initial,
-            ..
-        }) = self.gesture.press.take()
-        {
-            if self.gesture.feedback.is_some() {
+        match self.gesture.press.take() {
+            Some(Press {
+                target: Target::Volume(drag),
+                ..
+            }) => drag.cancel(&mut self.wall),
+            Some(Press {
+                target: Target::Slot(i),
+                movement: Motion::Vertical,
+                initial,
+                ..
+            }) if self.gesture.feedback.is_some() => {
                 let pct = (initial * 100.).round() as u8;
                 match self.gesture.adjustment {
                     Some(Command::Volume) => {
@@ -242,6 +319,7 @@ impl Viewer {
                     _ => (),
                 }
             }
+            _ => (),
         }
         self.gesture.adjustment = None;
         self.gesture.feedback = None;
@@ -423,6 +501,20 @@ impl Viewer {
             };
             window.prevent_default();
             self.idle = None;
+            if let Target::Volume(drag) = target {
+                self.gesture.pending = None;
+                if drag.update(&mut self.wall, x) {
+                    self.gesture.press = Some(Press {
+                        target,
+                        start: e.position,
+                        movement: Motion::Pending,
+                        hold: None,
+                        initial: 0.,
+                    });
+                }
+                cx.notify();
+                return;
+            }
             let tuning = GestureTuning::default();
             let hold = cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -492,6 +584,20 @@ impl Viewer {
         let Some(mut press) = self.gesture.press.take() else {
             return;
         };
+        // Keep the original track while dragging, even when leaving the tile.
+        if let Target::Volume(drag) = press.target {
+            if drag.update(&mut self.wall, x) {
+                if !ended {
+                    self.gesture.press = Some(press);
+                    cx.notify();
+                    return;
+                }
+                self.persist();
+            }
+            self.wake(cx);
+            cx.notify();
+            return;
+        }
         let (sx, sy) = xy(press.start);
         press
             .movement
@@ -544,7 +650,7 @@ impl Viewer {
                         return;
                     }
                 }
-                Target::Boundary(_) => (),
+                Target::Boundary(_) | Target::Volume(_) => (),
             }
         }
         self.gesture.adjustment = None;
@@ -800,5 +906,57 @@ impl Viewer {
             Action::Dismiss,
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{point, px, Action, AudioAction, Bounds, Pixels, VolumeDrag, Wall};
+
+    fn track(width: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(10.), px(20.)), gpui::size(px(width), px(48.)))
+    }
+
+    #[test]
+    fn volume_track_uses_full_hit_height_and_clamps_to_thumb_centres() {
+        let mut wall = Wall::default();
+        wall.act(Action::Trial(2));
+        let hit = |x, y| VolumeDrag::hit(&wall, track(118.), point(px(x), px(y)));
+        let drag = hit(10., 20.).unwrap();
+        assert!(hit(127., 67.).is_some());
+        assert!(hit(128., 40.).is_none());
+        assert!(hit(60., 68.).is_none());
+        assert!(VolumeDrag::hit(&wall, track(18.), point(px(15.), px(40.))).is_none());
+        for (x, expected) in [(-90., 0), (19., 0), (69., 50), (119., 100), (300., 100)] {
+            assert!(drag.update(&mut wall, x));
+            assert_eq!(wall.audio.volume(0), expected);
+        }
+    }
+
+    #[test]
+    fn volume_drag_cancels_without_changing_mute_solo_or_a_replacement() {
+        let mut wall = Wall::default();
+        wall.act(Action::Trial(2));
+        wall.act(Action::Select(1));
+        wall.act(Action::Audio(AudioAction::Solo(0)));
+        let before = wall.audio.clone();
+        let drag = VolumeDrag::hit(&wall, track(118.), point(px(42.), px(30.))).unwrap();
+        assert!(drag.update(&mut wall, 42.));
+        assert_eq!(wall.audio.volume(1), 23);
+        assert!(wall.audio.tracks[1].muted);
+        assert_eq!(wall.audio.solo, Some(0));
+        drag.cancel(&mut wall);
+        assert_eq!(wall.audio, before);
+
+        assert!(drag.update(&mut wall, 80.));
+        wall.act(Action::Select(0));
+        assert!(!drag.update(&mut wall, 70.));
+        assert_eq!(wall.audio, before);
+        wall.act(Action::Select(1));
+        wall.slots[1].as_mut().unwrap().refreshes += 1;
+        wall.act(Action::Audio(AudioAction::Volume(1, 35)));
+        assert!(!drag.update(&mut wall, 80.));
+        drag.cancel(&mut wall);
+        assert_eq!(wall.audio.volume(1), 35);
     }
 }

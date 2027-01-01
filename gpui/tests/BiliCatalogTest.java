@@ -132,6 +132,24 @@ public final class BiliCatalogTest {
         System.out.println("pass room batch identity, partial updates and UTC+8 timestamps");
     }
 
+    private static void audience() throws Exception {
+        JSONObject data = new JSONObject().put("onlineNum", 12345).put("onlineNumText", "1.2万+")
+            .put("room", 123).put("uid", 50).put("OnlineRankItem", new JSONArray()).put("ownInfo", new JSONObject());
+        JSONObject result = BiliCatalog.audienceResult(87, 26, data);
+        check(result.length() == 4 && result.getLong("room") == 87 && result.getLong("uid") == 26
+            && result.getLong("onlineNum") == 12345 && result.getString("onlineNumText").equals("1.2万+"),
+            "only audience count and request identity");
+        result = BiliCatalog.audienceResult(87, 26, data.put("onlineNum", "0").put("onlineNumText", "invalid"));
+        check(result.getLong("onlineNum") == 0 && result.getString("onlineNumText").equals("0"), "zero count");
+        for (Object invalid : new Object[]{JSONObject.NULL, -1, 1.5, "2+"}) {
+            try {
+                BiliCatalog.audienceResult(87, 26, data.put("onlineNum", invalid).put("online", 999));
+                throw new AssertionError("accepted invalid count or popularity");
+            } catch (IOException expected) {}
+        }
+        System.out.println("pass audience count and rank filtering");
+    }
+
     private static void thumbnails() throws Exception {
         check(BiliCatalog.fitsThumbnail(470, 264, 480, 270), "rounded public preview");
         check(BiliCatalog.fitsThumbnail(120, 120, 120, 120), "exact avatar");
@@ -176,6 +194,7 @@ public final class BiliCatalogTest {
         metadata();
         thumbnails();
         batchRows();
+        audience();
         fallback();
         shares();
         if(args.length>1 && args[0].equals("--watch")) {

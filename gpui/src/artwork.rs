@@ -56,6 +56,16 @@ fn svg(name: &str, color: u32) -> String {
         "pause" => {
             r#"<rect x="6.8" y="6" width="3.6" height="12" rx="1.3"/><rect x="13.6" y="6" width="3.6" height="12" rx="1.3"/>"#
         }
+        // Qt info_rail and the two composer buttons use QPainter coordinates.
+        "audience" => {
+            r#"<g transform="translate(12 12) scale(1.714286)" stroke-width="1.3"><circle cy="-3" r="2.6"/><path d="M-5 5a5 4 0 0 1 10 0"/></g>"#
+        }
+        "emoji" => {
+            r#"<g transform="translate(12 12) scale(.875)" stroke-width="2"><circle r="8"/><path d="M-3.6 1.8Q0 6 3.6 1.8"/><path d="M-3 -2.3h.01M3 -2.3h.01" stroke-width="1.8"/></g>"#
+        }
+        "gift" => {
+            r#"<g transform="translate(12 12) scale(.875)" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="bevel"><rect x="-7" y="-2" width="14" height="9"/><rect x="-8" y="-5" width="16" height="4"/><path d="M0 -5V7"/><ellipse cx="-2.5" cy="-7" rx="2.5" ry="2"/><ellipse cx="2.5" cy="-7" rx="2.5" ry="2"/></g>"#
+        }
         "monitor" => {
             r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M5 12h4l2-4 3 8 2-4h3"/>"#
         }
@@ -133,6 +143,9 @@ mod tests {
             "shrink",
             "play",
             "pause",
+            "audience",
+            "emoji",
+            "gift",
             "comments",
             "comments-off",
             "filter",

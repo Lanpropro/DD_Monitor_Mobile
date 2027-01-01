@@ -88,6 +88,26 @@ final class BiliCatalog {
         submit(rooms, token, () -> lookup(room));
     }
 
+    void audience(int token, long room, long uid) {
+        submit(rooms, token, () -> {
+            if (room <= 0 || room > 999999999999L || uid <= 0) throw new IOException("Invalid room");
+            JSONObject data = BiliSource.request("/xlive/general-interface/v1/rank/getOnlineGoldRank?ruid="
+                + uid + "&roomId=" + room + "&page=1&pageSize=1");
+            return audienceResult(room, uid, data);
+        });
+    }
+
+    // Never forward rank entries or ownInfo to the UI.
+    static JSONObject audienceResult(long room, long uid, JSONObject data) throws IOException, JSONException {
+        String raw = data.optString("onlineNum");
+        if (!raw.matches("[0-9]{1,19}")) throw new IOException("Missing audience count");
+        long count = Long.parseLong(raw);
+        String text = data.optString("onlineNumText");
+        if (text.length() > 16 || !text.matches("[0-9]+(?:\\.[0-9]+)?[万亿]?\\+?")) text = Long.toString(count);
+        return new JSONObject().put("room", room).put("uid", uid)
+            .put("onlineNum", count).put("onlineNumText", text);
+    }
+
     // The same canonical room batch as the desktop client. A bad row cannot
     // discard other rooms' results. Profile pictures are independent of status.
     void refresh(int token, JSONArray ids) {

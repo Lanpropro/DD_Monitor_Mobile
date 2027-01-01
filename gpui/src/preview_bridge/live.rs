@@ -181,7 +181,7 @@ impl Worker {
         let player = Player::open(url)?;
         let mut applied = None;
         let mut dimensions = (0, 0);
-        let mut first = true;
+        let mut reported_size = None;
         let mut last_size = None;
         let mut last = Instant::now();
         while let Some(o) = self.wanted() {
@@ -229,11 +229,12 @@ impl Worker {
             let frame = Arc::new(RenderImage::new(vec![image::Frame::new(image)]));
             self.shared.lock().unwrap().latest = Some(frame);
             self.send("pixels".into());
-            if first {
-                first = false;
+            if reported_size != Some(dimensions) {
+                reported_size = Some(dimensions);
                 self.send(
-                    json!({"state":"frame","current":source.current,"qualities":source.qualities})
-                        .to_string(),
+                    json!({"state":"frame","current":source.current,"qualities":source.qualities,
+                        "aspect": dimensions.0 as f32 / dimensions.1 as f32})
+                    .to_string(),
                 );
             }
         }

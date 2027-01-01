@@ -170,6 +170,8 @@ fn live_request(token: usize, req: &Value) -> Result<Value, &'static str> {
                 .filter_map(|id| id.as_u64().map(|v| v as usize))
                 .collect::<Vec<_>>(),
         )
+    } else if let Some(id) = req["audience"].as_u64() {
+        bili::audience(id, req["uid"].as_u64().ok_or("error")?)
     } else if let Some(id) = req["room"].as_u64() {
         bili::room(id as usize).map(|r| json!(r))
     } else {
@@ -241,6 +243,8 @@ mod tests {
         assert_eq!(rows["1001"]["id"], 1001);
         command(r#"{"token":12,"room":55}"#);
         assert_eq!(rx.try_recv().unwrap(), (0, 12, "null".into()));
+        command(r#"{"token":13,"audience":21144080,"uid":42}"#);
+        assert_eq!(rx.try_recv().unwrap(), (0, 13, "null".into()));
         command(r#"account:{"op":"compose"}"#);
         assert!(rx.try_recv().unwrap().2.starts_with("desktop:"));
     }

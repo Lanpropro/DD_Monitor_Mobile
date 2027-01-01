@@ -59,6 +59,7 @@ fn motion_enabled() -> bool {
 }
 
 mod account_panel;
+mod audience;
 mod chat_panel;
 mod combo_panel;
 mod design;
@@ -74,6 +75,7 @@ mod mixer;
 mod monitor_page;
 mod navigation;
 mod player_controls;
+mod tile_controls;
 mod transfer_panel;
 use crate::profile::Edit;
 use crate::{audio::AudioAction, gestures::GestureAction, grid::GridAction, snapshot};
@@ -115,6 +117,9 @@ struct Viewer {
     art: [Arc<RenderImage>; 4],
     visible: bool,
     idle: Option<Task<()>>,
+    live_clock: Option<Task<()>>,
+    audience: audience::Audience,
+    tool_notice: Option<(&'static str, Task<()>)>,
     divider: Option<crate::grid::Divider>,
     gesture: gestures::Interaction,
     expiry: Option<Task<()>>,
@@ -192,6 +197,8 @@ impl Viewer {
                                 view.combo_input(&data)
                             } else if generation == chat_panel::INPUT {
                                 view.chat_input(&data);
+                            } else if generation == audience::TOKEN {
+                                view.audience.receive(&data);
                             } else if generation != 0 {
                                 view.follow_event(generation, &data, cx);
                                 if view.wall.overlay == Some(Overlay::Follow) {
@@ -295,6 +302,9 @@ impl Viewer {
             ],
             visible: true,
             idle: None,
+            live_clock: None,
+            audience: Default::default(),
+            tool_notice: None,
             drag: None,
             divider: None,
             gesture: Default::default(),
@@ -447,6 +457,13 @@ impl Viewer {
 
     fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
         self.button_press = None;
+        self.tool_notice = None;
+        if let Action::Unavailable(reason) = action {
+            self.show_tool_notice(reason, cx);
+            self.wake(cx);
+            cx.notify();
+            return;
+        }
         if let Action::Transfer(edit) = action {
             self.edit_transfer(edit, cx);
             return;
@@ -482,6 +499,9 @@ impl Viewer {
         }
         if let Action::Account(edit) = action {
             self.account_action(edit);
+            if matches!(edit, crate::accounts::Edit::Compose(_)) {
+                self.wake(cx);
+            }
             cx.notify();
             return;
         }
@@ -522,6 +542,10 @@ impl Viewer {
             }
             if !self.route_follow(action) {
                 self.wall.act(action)
+            }
+            if cfg!(target_os = "windows") && action == Action::Comments && !self.offline_preview()
+            {
+                self.show_tool_notice("Windows 预览暂不接收实时弹幕", cx);
             }
             if previous != self.wall.page && self.wall.page == Page::Follows
                 || matches!(
@@ -699,17 +723,18 @@ impl Viewer {
         )
     }
 
-    fn tile(&self, i: usize, r: Rect, w: f32, h: f32, cx: &Context<Self>) -> Div {
+    fn tile(&mut self, i: usize, r: Rect, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
         let top = self.wall.tile_top_inset(r.y == 0., self.visible);
         let focus = self.wall.selected == Some(i);
         let target = self.drag.is_some_and(|(_, target)| target == Some(i));
         let controls = self.visible && focus && self.drag.is_none() && !self.wall.drawer_open();
         let width = r.w * w - 6.;
         let bottom = if !self.visible
+            || (cfg!(target_os = "windows") && self.wall.fullscreen)
             || r.y + r.h < 0.99
             || self.wall.dock == Dock::Bar && !self.wall.fullscreen
         {
-            6.
+            0.
         } else if self.wall.fullscreen || (self.wall.dock == Dock::Tabs && r.x > 0.) {
             33.
         } else {
@@ -805,33 +830,6 @@ impl Viewer {
                         .object_fit(ObjectFit::Cover),
                 );
             }
-            if let Some(id) = p.live.filter(|_| {
-                p.comments
-                    && controls
-                    && !p.paused
-                    && width >= 260.
-                    && available >= 180.
-                    && self.wall.status[p.room].state == "frame"
-            }) {
-                tile = tile.child(
-                    label(
-                        if cfg!(target_os = "windows") {
-                            "Windows 预览暂不接收弹幕".to_owned()
-                        } else {
-                            format!("弹幕 · {}", self.chat.status(id))
-                        },
-                        12.,
-                        WHITE,
-                    )
-                    .absolute()
-                    .right(px(14.))
-                    .bottom(px(bottom + 58.))
-                    .rounded(px(6.))
-                    .bg(rgba(0x191d23b8))
-                    .px(px(8.))
-                    .h(px(24.)),
-                );
-            }
             #[cfg(feature = "developer-tools")]
             if p.comments && p.live.is_none() && !p.missing {
                 tile = tile.child(
@@ -884,7 +882,8 @@ impl Viewer {
                     );
                     tile = tile.child(compact);
                 } else {
-                    tile = tile.child(self.controls(p, width, top, bottom, cx));
+                    self.update_live_info(p, width, cx);
+                    tile = tile.child(self.controls(p, width, r.h * h - 6., top, bottom, cx));
                 }
                 #[cfg(feature = "developer-tools")]
                 if p.live.is_none() && p.refreshes > 0 {
@@ -901,21 +900,21 @@ impl Viewer {
                 }
             }
         }
-        if target || (controls && !self.wall.fullscreen) {
+        if target {
             tile = tile.child(
                 div()
                     .absolute()
                     .size_full()
                     .rounded(px(8.))
-                    .border(px(if target { 3. } else { 2. }))
+                    .border(px(3.))
                     .border_color(rgb(BLUE))
-                    .when(target, |e| e.bg(rgba(0x00a1d633))),
+                    .bg(rgba(0x00a1d633)),
             );
         }
         self.gesture_tile(tile, i, cx)
     }
 
-    fn wall(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
+    fn wall(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         if self.wall.fullscreen {
             return self.tile(self.wall.selected.unwrap(), cells(0)[0], width, height, cx);
         }

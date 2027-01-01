@@ -120,6 +120,7 @@ pub enum Action {
     Fullscreen,
     Remove,
     HideControls,
+    Unavailable(&'static str),
     Dismiss,
     Stay,
 }
@@ -464,7 +465,7 @@ impl Wall {
             }
             Action::HideControls => self.auto_hide = !self.auto_hide,
             Action::Dismiss => self.overlay = None,
-            Action::Stay => (),
+            Action::Stay | Action::Unavailable(_) => (),
             control => {
                 let Some(i) = self.selected else { return };
                 let Some(p) = self.slots[i].as_mut() else {
