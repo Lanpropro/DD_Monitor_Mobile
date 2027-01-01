@@ -65,9 +65,7 @@ pub fn run_preview() {
                             v.cancel_button(cx);
                         }
                         if !w.is_window_active() && v.desktop.down.take().is_some() {
-                            v.cancel_gesture();
-                            v.wake(cx);
-                            cx.notify();
+                            v.cancel_contact(cx);
                         }
                     })
                     .detach();

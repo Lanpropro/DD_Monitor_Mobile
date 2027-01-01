@@ -230,8 +230,7 @@ impl Viewer {
                                 view.monitor.notices.clear();
                             }
                             if data == "cancel" {
-                                view.cancel_gesture();
-                                view.wake(cx);
+                                view.cancel_contact(cx);
                             }
                             if data == "silence" {
                                 view.wall.audio.silent = true;
@@ -1415,11 +1414,7 @@ impl Render for Viewer {
                 }
                 if e.keystroke.key == "escape" && v.divider.is_some() {
                     cx.stop_propagation();
-                    v.cancel_gesture();
-                    if v.visible {
-                        v.wake(cx);
-                    }
-                    cx.notify();
+                    v.cancel_contact(cx);
                     return;
                 }
                 if e.keystroke.key == "escape"

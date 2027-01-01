@@ -506,6 +506,15 @@ impl Viewer {
         }
     }
 
+    pub(super) fn cancel_contact(&mut self, cx: &mut Context<Self>) {
+        let wake = self.visible || self.divider.is_none();
+        self.cancel_gesture();
+        if wake {
+            self.wake(cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn cancel_gesture(&mut self) {
         self.stop_volume();
         self.button_press = None;
@@ -781,9 +790,7 @@ impl Viewer {
             return;
         }
         if e.phase == TouchPhase::Cancelled {
-            self.cancel_gesture();
-            self.wake(cx);
-            cx.notify();
+            self.cancel_contact(cx);
             return;
         }
         let ended = e.phase == TouchPhase::Ended;
@@ -1169,7 +1176,7 @@ mod tests {
 
     #[test]
     fn border_drag_keeps_the_touched_side_and_initial_offset() {
-        let wall = Wall::default();
+        let mut wall = Wall::default();
         let rects = wall.rectangles(wall.preset);
         for (slot, x, y, vertical, trailing) in [
             (0, 592., 120., true, true),
@@ -1187,6 +1194,10 @@ mod tests {
             assert!(((if vertical { nx } else { ny }) - 2. / 3.).abs() < 0.0001);
             let (nx, ny) = drag.position(x / 900. + 0.05, y / 600. + 0.05);
             assert!(((if vertical { nx } else { ny }) - 2. / 3. - 0.05).abs() < 0.0001);
+            wall.layouts.move_divider(wall.preset, d, nx, ny);
+            assert_ne!(wall.rectangles(wall.preset), rects);
+            wall.layouts.cancel_divider(wall.preset, d);
+            assert_eq!(wall.rectangles(wall.preset), rects);
         }
         assert!(wall
             .layouts
