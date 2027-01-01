@@ -25,7 +25,7 @@ pub const TRIGGERS: [(Trigger, &str); 10] = [
     (Trigger::Pair, "双指轻点"),
     (Trigger::Sound, "长按声音"),
     (Trigger::Comments, "长按弹幕"),
-    (Trigger::Divider, "长按分隔线"),
+    (Trigger::Divider, "长按相邻画面边缘"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

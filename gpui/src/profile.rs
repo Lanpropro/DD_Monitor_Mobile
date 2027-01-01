@@ -88,7 +88,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             light: false,
-            labels: false,
+            labels: true,
             reverse: false,
             timeout: 5,
             reduced: false,

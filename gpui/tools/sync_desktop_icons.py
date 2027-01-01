@@ -20,7 +20,7 @@ def assets(desktop):
     ddm = desktop / "ddm"
     paths = fragments(ddm / "sidebar_navigation.py", "PATHS",
                       "copy eye follow functions layout settings tv "
-                      "open_folder search plus replace edit reset more multiselect "
+                      "open_folder search plus replace edit reset more import_follows multiselect "
                       "filter_all pin rename external_link close")
     paths.update(fragments(ddm / "settings_navigation.py", "ICONS",
                            "wall playback storage diagnostics appearance streamer_defaults"))

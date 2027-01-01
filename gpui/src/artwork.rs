@@ -69,8 +69,9 @@ fn svg(name: &str, color: u32) -> String {
         "monitor" => {
             r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M5 12h4l2-4 3 8 2-4h3"/>"#
         }
+        // Qt sidebar_navigation._wall_settings_path at rest.
         "mixer" => {
-            r#"<path d="M5 3v10m0 4v4M12 3v4m0 4v10M19 3v9m0 4v5"/><circle cx="5" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="14" r="2"/>"#
+            r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 10h12M6 15h12M9 8v4M15 13v4"/>"#
         }
         "headphones" => {
             r#"<path d="M3 16v-4a9 9 0 0 1 18 0v4"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/>"#

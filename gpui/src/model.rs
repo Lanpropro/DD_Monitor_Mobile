@@ -26,12 +26,13 @@ pub enum Dock {
     Tabs,
 }
 
+pub const BAR_HEIGHT: f32 = 56.;
 pub const TAB_HEIGHT: f32 = 52.;
 pub const DOCKS: [(Dock, &str, &str); 3] = [
     (
         Dock::Bar,
         "贴底工具栏",
-        "底栏独占一行，显示布局和画面数量。点关注进入独立页面。",
+        "底栏独占一行，左侧切换布局。点关注进入独立页面。",
     ),
     (
         Dock::Drawer,
@@ -225,7 +226,7 @@ impl Wall {
     }
     pub fn content_height(&self, h: f32, visible: bool) -> f32 {
         if visible && self.dock == Dock::Bar && !self.fullscreen {
-            h - 91.
+            h - BAR_HEIGHT
         } else {
             h
         }
@@ -599,7 +600,7 @@ mod tests {
         let mut w = Wall::default();
         w.act(Trial(0));
         assert_eq!(w.dock, Dock::Bar);
-        assert_eq!(w.content_height(800., true), 709.);
+        assert_eq!(w.content_height(800., true), 744.);
         assert_eq!(w.content_height(800., false), 800.);
         w.act(Fullscreen);
         assert_eq!(w.content_height(800., true), 800.);

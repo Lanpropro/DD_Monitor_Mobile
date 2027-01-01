@@ -35,10 +35,10 @@ impl Viewer {
         };
         let height = h
             - top
-            - if self.wall.dock == Dock::Tabs {
-                26.
-            } else {
-                96.
+            - match self.wall.dock {
+                Dock::Tabs => 26.,
+                Dock::Bar => BAR_HEIGHT + 5.,
+                Dock::Drawer => 96.,
             };
         let compact = w < 640.;
         let inset = if compact { 10. } else { 24. };

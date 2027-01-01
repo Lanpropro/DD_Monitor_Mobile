@@ -77,9 +77,9 @@ impl Viewer {
         let w = if bar { width } else { 330. };
         let mut dock = at(
             (width - w) / 2.,
-            height - 91.,
+            height - if bar { BAR_HEIGHT } else { 91. },
             w,
-            if bar { 91. } else { 56. },
+            if bar { BAR_HEIGHT } else { 56. },
         )
         .flex()
         .justify_center()
@@ -92,37 +92,26 @@ impl Viewer {
             5.
         }))
         .bg(if bar { rgb(t.rail) } else { rgba(0x181c23ed) })
-        .when(bar, |e| e.pb(px(29.)).border_t_1())
+        .when(bar, |e| e.border_t_1())
         .when(!bar, |e| e.rounded(px(17.)).border_1())
         .border_color(if bar { rgb(t.line) } else { rgba(0xffffff38) });
-        for (page, title, glyph) in self.pages() {
-            let active = self.wall.page == page;
-            let labels = self.wall.profile.prefs.labels && (!narrow || width >= 412.);
-            let color = if active && !bar {
-                0x4dd1ff
-            } else if active {
-                t.accent
-            } else if bar {
-                t.muted
-            } else {
-                WHITE
+        let labels = self.wall.profile.prefs.labels;
+        let item = |glyph: &str, caption: &'static str, active: bool, width: f32| {
+            let color = match (bar, active) {
+                (true, true) => t.accent,
+                (true, false) => t.muted,
+                (false, true) => 0x4dd1ff,
+                (false, false) => WHITE,
             };
-            let item = div()
+            div()
+                .w(px(width))
                 .h(px(48.))
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(if labels {
-                    96.
-                } else if narrow {
-                    48.
-                } else if bar {
-                    76.
-                } else {
-                    96.
-                }))
                 .rounded(px(8.))
-                .gap(px(8.))
+                .when(bar, |e| e.flex_col())
+                .gap(px(if bar { 2. } else { 8. }))
                 .when(active, |e| {
                     e.bg(if bar {
                         rgb(t.selected)
@@ -131,54 +120,67 @@ impl Viewer {
                     })
                 })
                 .when(!active, |e| e.hover(|s| s.bg(rgba(0x00a1d61a))))
-                .child(icon(
-                    if active && page == Page::Follows {
-                        "heart-on"
+                .child(icon(glyph, if bar { 21. } else { 22. }, color))
+                .when(labels, |e| {
+                    e.child(if bar {
+                        label(caption, 12., color).line_height(px(16.))
                     } else {
-                        glyph
-                    },
-                    22.,
-                    color,
-                ))
-                .when(labels, |e| e.child(label(title, 15., color)));
-            dock = dock.child(tool(item, title, Action::Page(page), cx).aria_selected(active));
+                        label(caption, 15., color)
+                    })
+                })
+        };
+        let page_width = if narrow {
+            48.
+        } else if bar {
+            76.
+        } else {
+            96.
+        };
+        for (page, title, glyph) in self.pages() {
+            let active = self.wall.page == page;
+            let glyph = if active && page == Page::Follows {
+                "heart-on"
+            } else {
+                glyph
+            };
+            let button = item(glyph, title, active, page_width);
+            dock = dock.child(tool(button, title, Action::Page(page), cx).aria_selected(active));
         }
         if bar && self.wall.page == Page::Wall {
             let name = self.wall.layouts.name(self.wall.preset);
-            dock = dock.child(at(12., 6., 48., 48.).child(glyph_button(
-                "layout",
+            let y = (BAR_HEIGHT - 48.) / 2.;
+            dock = dock.child(at(12., y, 48., 48.).child(tool(
+                item("layout", "布局", false, 48.),
                 format!("切换布局 · {name}"),
                 Action::Layouts,
-                false,
-                t,
                 cx,
             )));
             if width >= 600. && (!self.diagnostics.active() || width >= 960.) {
                 let silent = self.wall.audio.silent;
+                let (glyph, caption, hint) = if silent {
+                    ("mute", "恢复", "解除全部静音")
+                } else {
+                    ("sound", "静音", "全部静音")
+                };
                 dock = dock.child(
-                    at(width - 112., 6., 100., 48.)
+                    at(width - 112., y, 100., 48.)
                         .flex()
                         .gap(px(4.))
-                        .child(glyph_button(
-                            "mixer",
+                        .child(tool(
+                            item("mixer", "混音", false, 48.),
                             "混音",
                             Action::Audio(AudioAction::Open),
-                            false,
-                            t,
                             cx,
                         ))
-                        .child(glyph_button(
-                            if silent { "mute" } else { "sound" },
-                            if silent {
-                                "解除全部静音"
-                            } else {
-                                "全部静音"
-                            },
-                            Action::Audio(AudioAction::Silence),
-                            silent,
-                            t,
-                            cx,
-                        )),
+                        .child(
+                            tool(
+                                item(glyph, caption, silent, 48.),
+                                hint,
+                                Action::Audio(AudioAction::Silence),
+                                cx,
+                            )
+                            .aria_selected(silent),
+                        ),
                 );
             }
         }
@@ -191,7 +193,7 @@ impl Viewer {
                 } else {
                     w + 12.
                 },
-                if bar { 8. } else { 6. },
+                6.,
                 cx,
             ));
         }

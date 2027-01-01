@@ -105,11 +105,12 @@ mod tests {
         let (old, auto) = read_options(&dir).unwrap();
         assert!(auto);
         assert!(old.labels);
-        assert!(!Preferences::default().labels);
+        assert!(Preferences::default().labels);
         assert!(!old.auto_picture);
         assert_eq!(old.limits, [12, 12, 16]);
         let p = Preferences {
             light: true,
+            labels: false,
             auto_picture: true,
             timeout: 15,
             shown: [false, true, false],

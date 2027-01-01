@@ -549,10 +549,10 @@ impl Viewer {
         } else {
             16.
         };
-        let bottom = if self.wall.dock == Dock::Tabs {
-            40.
-        } else {
-            102.
+        let bottom = match self.wall.dock {
+            Dock::Tabs => 40.,
+            Dock::Bar => BAR_HEIGHT + 11.,
+            Dock::Drawer => 102.,
         };
         let narrow = w < 740.;
         let warning = f.unreadable || f.unsaved || !f.failed.is_empty();

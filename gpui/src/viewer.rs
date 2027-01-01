@@ -4,7 +4,7 @@ use crate::preference;
 use crate::{
     artwork::icon,
     layout::{cells, Rect},
-    model::{Action, Dock, Overlay, Page, Preview, Wall, DOCKS, QUALITY, TAB_HEIGHT},
+    model::{Action, Dock, Overlay, Page, Preview, Wall, BAR_HEIGHT, DOCKS, QUALITY, TAB_HEIGHT},
 };
 #[cfg(target_os = "android")]
 use ::jni::{jni_sig, jni_str};

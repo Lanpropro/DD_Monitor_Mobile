@@ -159,7 +159,7 @@ impl Viewer {
         let hint = if locked {
             "解锁后可调整布局，画面仍可正常换位"
         } else if draft.preset() {
-            "复制后可合并或拆分，长按墙上分隔线可调比例"
+            "复制后可合并或拆分，长按相邻画面边缘可调比例"
         } else if selected.is_none() {
             "选区跨过已合并的画面，请先拆分或重选"
         } else if draft.first.is_none() {
