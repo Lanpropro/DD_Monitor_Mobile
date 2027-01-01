@@ -338,6 +338,7 @@ mod tests {
     fn recovers_only_committed_snapshot_and_preserves_bad_input() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("wall-04-{}", std::process::id()));
         let mut w = Wall::default();
+        assert_eq!(load(&dir)?.capacity(), 6);
         w.act(Trial(2));
         save(&dir, &w.encode()?)?;
         fs::write(dir.join("wall-v1.tmp"), "{")?;

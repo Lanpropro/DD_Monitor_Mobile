@@ -533,7 +533,7 @@ impl Viewer {
                     | Action::Sound
                     | Action::Back
             )
-            || matches!(action, Action::Select(i) if self.wall.slots[i].is_some())
+            || matches!(action, Action::Select(_))
         {
             let previous = self.wall.page;
             let old = (self.wall.profile.prefs, self.wall.auto_hide);
@@ -899,6 +899,31 @@ impl Viewer {
                     );
                 }
             }
+        } else if self.drag.is_none() {
+            let add = Action::Select(i);
+            tile = tile.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(tap(
+                        surface()
+                            .relative()
+                            .h(px(44.))
+                            .px(px(14.))
+                            .rounded(px(8.))
+                            .bg(rgba(0xffffff18))
+                            .hover(|v| v.bg(rgba(0xffffff28)))
+                            .child(
+                                label("＋ 添加直播间", 14., 0xd6dae0)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(self.gesture_guard(add, cx)),
+                        add,
+                        cx,
+                    )),
+            );
         }
         if target {
             tile = tile.child(
@@ -918,10 +943,7 @@ impl Viewer {
         if self.wall.fullscreen {
             return self.tile(self.wall.selected.unwrap(), cells(0)[0], width, height, cx);
         }
-        let hint = self.wall.empty_hint(self.visible);
-        let mut wall = div()
-            .size_full()
-            .when(hint.is_some(), |w| w.bg(rgb(0x24262a)));
+        let mut wall = div().size_full();
         for (i, r) in self
             .wall
             .rectangles(self.wall.preset)
@@ -948,47 +970,6 @@ impl Viewer {
                 Action::Layouts,
                 cx,
             ));
-        }
-        if let Some(text) = hint {
-            let bottom = if self.visible {
-                if self.wall.dock == Dock::Drawer {
-                    150.
-                } else {
-                    74.
-                }
-            } else {
-                98.
-            };
-            if height > bottom + 40. {
-                let message = surface()
-                    .h(px(48.))
-                    .px(px(16.))
-                    .gap(px(12.))
-                    .rounded(px(12.))
-                    .bg(rgb(0x25282c))
-                    .child(label(text, 14., MUTED));
-                let message = if self.visible {
-                    tap(
-                        message
-                            .relative()
-                            .child(div().h(px(16.)).w(px(1.)).bg(rgb(0x55595f)))
-                            .child(label("输入房号或链接", 14., Theme::new(false).accent))
-                            .child(icon("right", 14., Theme::new(false).accent))
-                            .child(self.overlay_guard()),
-                        Action::Follow(F::Prompt(crate::following::Input::Direct)),
-                        cx,
-                    )
-                } else {
-                    message
-                };
-                wall = wall.child(
-                    at(0., height - bottom, width, 48.)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(message),
-                );
-            }
         }
         wall
     }

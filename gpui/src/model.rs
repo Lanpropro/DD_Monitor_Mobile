@@ -202,7 +202,7 @@ impl Default for Wall {
             all_follows: false,
             overlay: None,
             dock: Dock::Bar,
-            preset: 3,
+            preset: 10,
             layouts: Default::default(),
             rotation: Default::default(),
             audio: Default::default(),
@@ -223,21 +223,6 @@ impl Wall {
     pub fn capacity(&self) -> usize {
         self.rectangles(self.preset).len()
     }
-    pub fn empty_hint(&self, visible: bool) -> Option<&'static str> {
-        if self.page != Page::Wall
-            || self.overlay.is_some()
-            || self.fullscreen
-            || self.slots.iter().any(Option::is_some)
-        {
-            return None;
-        }
-        Some(if visible {
-            "轻触空位添加房间"
-        } else {
-            "轻触唤回工具栏，再点空位添加房间"
-        })
-    }
-
     pub fn content_height(&self, h: f32, visible: bool) -> f32 {
         if visible && self.dock == Dock::Bar && !self.fullscreen {
             h - 91.
@@ -511,19 +496,14 @@ mod tests {
     use Action::*;
 
     #[test]
-    fn empty_hint_is_shared_by_the_whole_wall_and_never_covers_playback() {
+    fn first_launch_uses_the_corner_layout_until_changed() {
         let mut w = Wall::default();
-        assert_eq!(w.empty_hint(true), Some("轻触空位添加房间"));
-        assert!(w.empty_hint(false).unwrap().contains("唤回"));
-        w.act(Layouts);
-        assert!(w.empty_hint(false).is_none());
-        w.act(Dismiss);
-        w.act(Page(super::Page::Mine));
-        assert!(w.empty_hint(true).is_none());
-        w.act(Trial(1));
-        assert!(w.empty_hint(true).is_none());
-        w.act(Remove);
-        assert!(w.empty_hint(true).is_some());
+        assert_eq!(w.capacity(), 6);
+        let main = w.rectangles(w.preset)[0];
+        assert_eq!((main.x, main.y, main.w, main.h), (0., 0., 2. / 3., 2. / 3.));
+        assert!(w.slots.iter().all(Option::is_none));
+        w.act(Layout(3));
+        assert_eq!(w.preset, 3);
     }
 
     #[test]

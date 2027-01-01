@@ -256,6 +256,16 @@ impl Viewer {
 
     fn target_at(&self, p: Position, window: &Window) -> Option<Target> {
         let i = self.slot_at(p, window)?;
+        if self.wall.slots[i].is_none()
+            && self
+                .gesture
+                .buttons
+                .borrow()
+                .iter()
+                .any(|(b, a)| *a == Action::Select(i) && b.contains(&p))
+        {
+            return Some(Target::Button(Action::Select(i)));
+        }
         if self.visible && Some(i) == self.wall.selected {
             if let Some(drag) = self
                 .gesture
