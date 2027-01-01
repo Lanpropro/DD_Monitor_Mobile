@@ -86,6 +86,82 @@ pub(super) fn surface() -> Div {
         .bg(rgba(GLASS))
 }
 
+struct ToolHint(SharedString);
+
+impl Render for ToolHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        label(self.0.clone(), 13., WHITE)
+            .font_family(if cfg!(target_os = "windows") {
+                "Microsoft YaHei UI"
+            } else {
+                "Noto Sans CJK SC"
+            })
+            .px(px(10.))
+            .h(px(32.))
+            .rounded(px(6.))
+            .bg(rgb(0x22252a))
+            .border_1()
+            .border_color(rgb(0x494c51))
+    }
+}
+
+// Keep one press/release path for touch and mouse, including drags out of a button.
+pub(super) fn tool(
+    node: Div,
+    title: impl Into<SharedString>,
+    action: Action,
+    cx: &Context<Viewer>,
+) -> Stateful<Div> {
+    let title = title.into();
+    let button = tap(node, action, cx)
+        .id(SharedString::from(format!("tool-{action:?}-{title}")))
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .tooltip(move |_, cx| cx.new(|_| ToolHint(title.clone())).into());
+    #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+    let button = button
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(|s| s.border_2().border_color(rgb(BLUE)))
+        .on_key_down(cx.listener(move |v, e: &KeyDownEvent, w, cx| {
+            if matches!(e.keystroke.key.as_str(), "space" | "enter")
+                && !e.is_held
+                && !e.keystroke.modifiers.modified()
+                && v.tools_available()
+            {
+                cx.stop_propagation();
+                v.focus_preview(w, cx);
+                v.activate(action, cx);
+                v.wake(cx);
+                cx.notify();
+            }
+        }));
+    button
+}
+
+pub(super) fn glyph_button(
+    name: &'static str,
+    title: impl Into<SharedString>,
+    action: Action,
+    active: bool,
+    t: Theme,
+    cx: &Context<Viewer>,
+) -> Div {
+    let button = div()
+        .size_full()
+        .flex()
+        .justify_center()
+        .items_center()
+        .rounded(px(8.))
+        .when(active, |b| b.bg(rgb(t.selected)))
+        .when(!active, |b| b.hover(|s| s.bg(rgba(0x00a1d61a))))
+        .child(icon(name, 21., if active { t.accent } else { t.text }));
+    div()
+        .size(px(48.))
+        .flex_shrink_0()
+        .child(tool(button, title, action, cx).when(active, |b| b.aria_selected(true)))
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ButtonPress {
     action: Action,

@@ -226,7 +226,27 @@ impl Viewer {
             })
     }
 
-    pub(super) fn desktop_root(&self, root: Div, _window: &mut Window, cx: &Context<Self>) -> Div {
+    // Keep the text prompt and modal sheets isolated from the page behind them.
+    pub(super) fn tools_available(&self) -> bool {
+        self.desktop.prompt.is_none()
+            && self.desktop.message.is_none()
+            && self.wall.overlay.is_none()
+            && !self.wall.drawer_open()
+    }
+
+    pub(super) fn focus_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.desktop.focus, cx);
+    }
+
+    pub(super) fn desktop_root(
+        &self,
+        root: Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if !self.tools_available() || window.focused(cx).is_none() {
+            self.focus_preview(window, cx);
+        }
         let start = cx.listener(|v: &mut Viewer, e: &MouseDownEvent, w, cx| {
             if v.desktop.prompt.is_some() || e.button != MouseButton::Left {
                 return;
@@ -263,7 +283,16 @@ impl Viewer {
                     return;
                 }
                 let key = e.keystroke.key.as_str();
-                if matches!(key, "f6" | "f7" | "f8") {
+                if key == "tab" && v.tools_available() {
+                    cx.stop_propagation();
+                    if e.keystroke.modifiers.shift {
+                        w.focus_prev(cx)
+                    } else {
+                        w.focus_next(cx)
+                    }
+                    v.wake(cx);
+                    cx.notify();
+                } else if matches!(key, "f6" | "f7" | "f8") {
                     v.cancel_gesture();
                     v.cancel_button(cx);
                     v.desktop.down = None;

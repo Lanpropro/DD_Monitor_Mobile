@@ -29,6 +29,9 @@ impl Viewer {
                 .flex_shrink_0()
         };
         let mut footer = row().justify_end();
+        let glyph = |name, title: &'static str, action, selected| {
+            glyph_button(name, title, Action::Follow(action), selected, t, cx)
+        };
         let b = |title: &str, action, selected| button(title.to_owned(), action, selected, t, cx);
         let group_row = |i: usize, action, selected| {
             tap(
@@ -269,13 +272,29 @@ impl Viewer {
                     ))
                     .child(
                         row()
-                            .child(b("特别关注", F::Special(i), e.special))
-                            .child(b("置顶", F::Pin(i), e.pinned))
-                            .child(b(
-                                "主播设置",
+                            .child(glyph(
+                                if e.special { "heart-on" } else { "heart" },
+                                if e.special {
+                                    "取消特别关注"
+                                } else {
+                                    "特别关注"
+                                },
+                                F::Special(i),
+                                e.special,
+                            ))
+                            .child(glyph(
+                                "pin",
+                                if e.pinned { "取消置顶" } else { "置顶" },
+                                F::Pin(i),
+                                e.pinned,
+                            ))
+                            .child(glyph(
+                                "monitor",
+                                "主播监控设置",
                                 F::Open(Panel::Monitor(i)),
                                 e.rule.start || e.rule.end,
-                            )),
+                            ))
+                            .child(glyph("folder", "移动分组", F::MoveOne(i), false)),
                     );
                 if r.platform == crate::following::BILI && r.uid > 0 {
                     body = body.child(tap(
@@ -284,7 +303,7 @@ impl Viewer {
                             .child(label("打开主播主页", 15., t.text))
                             .child(div().flex_1())
                             .child(label("哔哩哔哩", 14., t.accent))
-                            .child(icon("right", 16., t.muted)),
+                            .child(icon("external_link", 16., t.muted)),
                         Action::Account(crate::accounts::Edit::Home(r.uid)),
                         cx,
                     ));
@@ -298,14 +317,17 @@ impl Viewer {
                 if f.failed.contains(&r.id) {
                     body = body.child(label("刷新失败，以上为上次成功获取的信息", 13., t.muted))
                 }
-                footer = footer
-                    .child(b("移动分组", F::MoveOne(i), false))
-                    .child(b("移除", F::RemoveOne(i), false))
-                    .child(b("选位观看", F::Pick(i), true))
+                footer = footer.child(b("移除关注", F::RemoveOne(i), false)).child(b(
+                    "选位观看",
+                    F::Pick(i),
+                    true,
+                ))
             }
             Panel::Filters => {
                 title = "筛选与显示".into();
-                let mut r = row().child(label("状态", 14., t.muted).w(px(56.)));
+                let mut r = row()
+                    .flex_wrap()
+                    .child(label("状态", 14., t.muted).w(px(56.)));
                 for (name, s) in [
                     ("全部", Status::All),
                     ("直播中", Status::Live),
@@ -320,7 +342,9 @@ impl Viewer {
                         .child(b("全部平台", F::Platform(false), c.platform.is_empty()))
                         .child(b("B 站", F::Platform(true), !c.platform.is_empty())),
                 );
-                let mut order = row().child(label("排序", 14., t.muted).w(px(56.)));
+                let mut order = row()
+                    .flex_wrap()
+                    .child(label("排序", 14., t.muted).w(px(56.)));
                 for (name, s) in [
                     ("添加", Sort::Added),
                     ("名称", Sort::Name),
@@ -335,7 +359,7 @@ impl Viewer {
                     .child(
                         row()
                             .child(label("列数", 14., t.muted).w(px(56.)))
-                            .child(b("−", F::Columns(-1), false))
+                            .child(glyph("minus", "减少列数", F::Columns(-1), false))
                             .child(
                                 label(
                                     if c.columns == 0 {
@@ -348,18 +372,42 @@ impl Viewer {
                                 )
                                 .w(px(60.)),
                             )
-                            .child(b("＋", F::Columns(1), false))
-                            .child(label("按可用宽度调整，列表固定单列", 13., t.muted)),
+                            .child(glyph("plus", "增加列数", F::Columns(1), false))
+                            .when(inner >= 480., |v| {
+                                v.child(label("按可用宽度调整，列表固定单列", 13., t.muted))
+                            }),
                     )
-                    .child(row().child(label("信息", 14., t.muted).w(px(56.))).child(b(
-                        "显示更多信息",
-                        F::Details,
-                        c.details,
-                    )));
-                footer =
-                    footer
-                        .child(b("清除筛选", F::Reset, false))
-                        .child(b("完成", F::Dismiss, true))
+                    .child(
+                        row()
+                            .child(label("信息", 14., t.muted).w(px(56.)))
+                            .child(glyph(
+                                "eye",
+                                if c.details {
+                                    "隐藏详细信息"
+                                } else {
+                                    "显示详细信息"
+                                },
+                                F::Details,
+                                c.details,
+                            ))
+                            .child(tap(
+                                label(
+                                    if c.details {
+                                        "显示详细信息"
+                                    } else {
+                                        "仅显示摘要"
+                                    },
+                                    14.,
+                                    t.text,
+                                )
+                                .h(px(48.)),
+                                Action::Follow(F::Details),
+                                cx,
+                            )),
+                    );
+                footer = footer
+                    .child(glyph("reset", "清除筛选", F::Reset, false))
+                    .child(b("完成", F::Dismiss, true))
             }
             Panel::Groups | Panel::Move => {
                 title = if p == Panel::Move {
@@ -399,15 +447,20 @@ impl Viewer {
                         .w(px(if i == 0 || p == Panel::Move {
                             inner
                         } else {
-                            inner - 84.
+                            inner - 56.
                         })),
                     );
                     if i != 0 && p == Panel::Groups {
-                        strip = strip.child(b("删除", F::Open(Panel::Delete(i)), false))
+                        strip = strip.child(glyph(
+                            "trash",
+                            "删除分组",
+                            F::Open(Panel::Delete(i)),
+                            false,
+                        ))
                     }
                     body = body.child(strip)
                 }
-                footer = footer.child(b("＋ 新建分组", F::Prompt(Input::Folder), true))
+                footer = footer.child(glyph("plus", "新建分组", F::Prompt(Input::Folder), true))
             }
             Panel::Place => {
                 let r = f.candidate.as_ref().unwrap();
@@ -601,20 +654,13 @@ impl Viewer {
             }
         }
         let header = row()
-            .h(px(46.))
+            .h(px(48.))
             .child(
                 clipped(title, 18., t.text)
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_1(),
             )
-            .child(tap(
-                surface()
-                    .size(px(44.))
-                    .bg(rgb(t.card))
-                    .child(icon("close", 17., t.text)),
-                Action::Follow(F::Dismiss),
-                cx,
-            ));
+            .child(glyph("close", "关闭", F::Dismiss, false));
         let scroll = div()
             .id(match p {
                 Panel::Monitor(_) => "monitor-rules",

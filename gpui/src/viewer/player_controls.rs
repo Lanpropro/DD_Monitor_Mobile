@@ -3,16 +3,24 @@ use crate::placement::canonical;
 
 impl Viewer {
     // Both touch and mouse use these measured controls. Hit targets stay inside the tile.
-    fn player_button(&self, node: Div, action: Action, cx: &Context<Self>) -> Div {
-        tap(
-            // Paint the local contrast plate inside the 48 dp touch target.
+    fn player_button(
+        &self,
+        node: Div,
+        title: &'static str,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        tool(
             node.flex()
+                .rounded(px(8.))
+                .hover(|s| s.bg(rgba(0xffffff25)))
                 .relative()
                 .items_center()
                 .justify_center()
                 .h(px(48.))
                 .flex_shrink_0()
                 .child(self.gesture_guard(action, cx)),
+            title,
             action,
             cx,
         )
@@ -28,15 +36,21 @@ impl Viewer {
     ) -> Div {
         let status = &self.wall.status[p.room];
         let accent = Theme::new(false).accent;
-        let button = |name: &str, a| {
+        let button = |name: &str, title, action| {
+            let color = if action == Action::Comments && p.comments {
+                accent
+            } else {
+                WHITE
+            };
             self.player_button(
-                div().w(px(48.)).child(
-                    surface()
-                        .size(px(38.))
-                        .rounded(px(8.))
-                        .child(icon(name, 21., WHITE)),
-                ),
-                a,
+                div()
+                    .w(px(48.))
+                    .child(icon(name, 22., color))
+                    .when(action == Action::Comments && p.comments, |node| {
+                        node.child(at(30., 28., 13., 13.).child(icon("check", 13., accent)))
+                    }),
+                title,
+                action,
                 cx,
             )
         };
@@ -66,8 +80,6 @@ impl Viewer {
         let live = p.live.is_some() && status.state == "frame";
         let name = div()
             .flex()
-            .rounded(px(8.))
-            .bg(rgba(GLASS))
             .items_center()
             .gap(px(7.))
             .pl(px(6.))
@@ -85,18 +97,14 @@ impl Viewer {
                         .bg(rgb(0xfb7299)),
                 )
             })
-            .when(width >= 448., |v| {
-                v.child(label(
-                    if self.offline_preview() {
-                        "示例"
-                    } else if p.live.is_some() {
-                        "B 站"
-                    } else {
-                        "本地"
-                    },
-                    12.,
-                    MUTED,
-                ))
+            .when(width >= 408., |v| {
+                if let Some(room) = p.live.and_then(|id| self.follows.viewing(id)) {
+                    v.child(self.avatar(room, 28.))
+                } else if self.offline_preview() {
+                    v.child(label("示例", 12., MUTED))
+                } else {
+                    v
+                }
             })
             .child(
                 follows::clipped(self.room_name(&p), 15., WHITE)
@@ -109,11 +117,13 @@ impl Viewer {
         let upper = row().top(px(top + 4.)).child(if let Some(id) = p.live {
             self.player_button(
                 div().child(name),
+                "主播与关注",
                 Action::Follow(F::OnWall(canonical(id))),
                 cx,
             )
+            .into_any_element()
         } else {
-            name
+            name.into_any_element()
         });
         let q = if p.live.is_some() {
             status.label()
@@ -125,49 +135,92 @@ impl Viewer {
             .child(
                 self.player_button(
                     div().w(px(72.)).child(
-                        surface().w(px(64.)).h(px(38.)).rounded(px(8.)).child(
-                            follows::clipped(q.to_owned(), 14., WHITE)
-                                .max_w(px(60.))
-                                .font_weight(FontWeight::SEMIBOLD),
-                        ),
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(64.))
+                            .h(px(30.))
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(rgba(0xffffff8c))
+                            .child(
+                                follows::clipped(q.to_owned(), 14., WHITE)
+                                    .max_w(px(60.))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            ),
                     ),
+                    "画质",
                     Action::QualityMenu,
                     cx,
                 ),
             )
-            .child(button("refresh", Action::Refresh))
-            .child(button("close", Action::Remove));
-        let audible = self.wall.audible(self.wall.selected.unwrap());
-        let comments = div().w(px(48.)).child(
-            surface().size(px(38.)).rounded(px(8.)).child(
-                label("弹", 16., if p.comments { accent } else { WHITE })
-                    .w(px(26.))
-                    .h(px(22.))
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(rgb(if p.comments { accent } else { WHITE })),
-            ),
-        );
+            .child(button("refresh", "刷新直播", Action::Refresh))
+            .child(button("close", "移除画面", Action::Remove));
+        let selected = self.wall.selected.unwrap();
+        let audible = self.wall.audible(selected);
+        let channel = self.wall.audio.tracks[selected].channel;
         let lower = row()
             .bottom(px(bottom))
             .child(button(
                 if p.paused { "play" } else { "pause" },
+                if p.paused { "播放" } else { "暂停" },
                 Action::Pause,
             ))
-            .child(button(
-                if audible { "sound" } else { "mute" },
-                Action::Sound,
-            ))
+            .child(if audible {
+                use crate::audio::Channel;
+                let mark = |letter, enabled| {
+                    label(letter, 10., if enabled { accent } else { MUTED })
+                        .font_weight(FontWeight::BOLD)
+                        .w(px(7.))
+                        .opacity(if enabled { 1. } else { 0.65 })
+                };
+                self.player_button(
+                    div().w(px(48.)).child(icon("speaker", 26., WHITE)).child(
+                        at(23., 0., 16., 48.)
+                            .flex()
+                            .items_center()
+                            .child(mark("L", channel != Channel::Right))
+                            .child(mark("R", channel != Channel::Left)),
+                    ),
+                    "静音",
+                    Action::Sound,
+                    cx,
+                )
+            } else {
+                button("mute", "开启声音", Action::Sound)
+            })
             .child(div().flex_1())
-            .child(self.player_button(comments, Action::Comments, cx))
+            .child(button(
+                if p.comments {
+                    "comments"
+                } else {
+                    "comments-off"
+                },
+                if p.comments {
+                    "关闭弹幕"
+                } else {
+                    "开启弹幕"
+                },
+                Action::Comments,
+            ))
             .when(width >= 305., |v| {
-                v.child(button("filter", Action::Gesture(GestureAction::Comments)))
+                v.child(button(
+                    "filter",
+                    "弹幕设置",
+                    Action::Gesture(GestureAction::Comments),
+                ))
             })
             .child(button(
                 if self.wall.fullscreen {
                     "shrink"
                 } else {
                     "expand"
+                },
+                if self.wall.fullscreen {
+                    "退出全屏"
+                } else {
+                    "全屏"
                 },
                 Action::Fullscreen,
             ));
@@ -243,6 +296,7 @@ impl Viewer {
                                 b.child(icon("refresh", 17., WHITE))
                             })
                             .child(label(title, 15., WHITE)),
+                        title,
                         a,
                         cx,
                     ),
@@ -260,76 +314,84 @@ impl Viewer {
         } else {
             QUALITY[room.quality]
         };
-        let mut commands = vec![
-            (
-                if q == "画质" {
-                    "画质".into()
-                } else {
-                    format!("画质  ·  {q}")
-                },
-                Action::QualityMenu,
-            ),
-            ("刷新".into(), Action::Refresh),
-            (
-                if room.paused { "播放" } else { "暂停" }.into(),
-                Action::Pause,
-            ),
-            (
-                if self.wall.audible(i) {
-                    "静音"
-                } else {
-                    "开启声音"
-                }
-                .into(),
-                Action::Sound,
-            ),
-            ("混音".into(), Action::Audio(AudioAction::Open)),
-            (
-                if room.comments {
-                    "关闭弹幕"
-                } else {
-                    "开启弹幕"
-                }
-                .into(),
-                Action::Comments,
-            ),
-            ("弹幕设置".into(), Action::Gesture(GestureAction::Comments)),
-            (
-                if self.wall.fullscreen {
-                    "退出全屏"
-                } else {
-                    "全屏"
-                }
-                .into(),
-                Action::Fullscreen,
-            ),
-            ("移除".into(), Action::Remove),
-        ];
-        if let Some(id) = room.live {
-            if self.wall.status[room.room].state == "waiting" {
-                commands.insert(0, ("替换主播".into(), Action::Follow(F::InPlace(i))));
-            }
-            commands.insert(
-                2,
-                (
-                    "主播与关注".into(),
-                    Action::Follow(F::OnWall(canonical(id))),
-                ),
-            );
-        }
-        let mut list = div().flex().flex_col().gap(px(6.));
-        for (name, action) in commands {
-            list = list.child(tap(
-                surface()
-                    .w_full()
-                    .h(px(48.))
-                    .flex_shrink_0()
-                    .bg(rgb(t.card))
-                    .child(label(name, 15., t.text)),
+        let mut commands = Vec::new();
+        let mut command = |glyph: &'static str, title: String, action| {
+            commands.push(tap(
+                t.row()
+                    .hover(|row| row.bg(rgb(t.selected)))
+                    .child(icon(glyph, 19., t.muted))
+                    .child(label(title, 15., t.text)),
                 action,
                 cx,
             ));
+        };
+        if let Some(id) = room.live {
+            if self.wall.status[room.room].state == "waiting" {
+                command("swap", "替换主播".into(), Action::Follow(F::InPlace(i)));
+            }
+            command(
+                "heart",
+                "主播与关注".into(),
+                Action::Follow(F::OnWall(canonical(id))),
+            );
         }
+        command(
+            "tv",
+            if q == "画质" {
+                "画质".into()
+            } else {
+                format!("画质  ·  {q}")
+            },
+            Action::QualityMenu,
+        );
+        command("refresh", "刷新".into(), Action::Refresh);
+        command(
+            if room.paused { "play" } else { "pause" },
+            if room.paused { "播放" } else { "暂停" }.into(),
+            Action::Pause,
+        );
+        let audible = self.wall.audible(i);
+        command(
+            if audible { "sound" } else { "mute" },
+            if audible { "静音" } else { "开启声音" }.into(),
+            Action::Sound,
+        );
+        command("mixer", "混音".into(), Action::Audio(AudioAction::Open));
+        command(
+            if room.comments {
+                "comments"
+            } else {
+                "comments-off"
+            },
+            if room.comments {
+                "关闭弹幕"
+            } else {
+                "开启弹幕"
+            }
+            .into(),
+            Action::Comments,
+        );
+        command(
+            "filter",
+            "弹幕设置".into(),
+            Action::Gesture(GestureAction::Comments),
+        );
+        command(
+            if self.wall.fullscreen {
+                "shrink"
+            } else {
+                "expand"
+            },
+            if self.wall.fullscreen {
+                "退出全屏"
+            } else {
+                "全屏"
+            }
+            .into(),
+            Action::Fullscreen,
+        );
+        command("close", "移除".into(), Action::Remove);
+        let list = div().flex().flex_col().children(commands);
         (
             self.room_name(&room),
             div().child(
@@ -358,7 +420,7 @@ impl Viewer {
                     .collect(),
             )
         };
-        let mut body = div().flex().flex_col().gap(px(6.)).w_full();
+        let mut body = div().flex().flex_col().w_full();
         if p.live.is_some() {
             let note = self.wall.status[p.room].quality_note(p.quality);
             let mode = if p.automatic {
@@ -376,31 +438,23 @@ impl Viewer {
                         .child(note),
                 )
                 .child(tap(
-                    surface()
-                        .h(px(48.))
-                        .flex_shrink_0()
-                        .w_full()
-                        .bg(rgb(t.card))
-                        .child(label(
-                            format!("{mode} · {}", self.wall.policy.mode_label()),
-                            15.,
-                            if p.automatic { t.accent } else { t.text },
-                        )),
+                    t.row().child(icon("tv", 18., t.muted)).child(label(
+                        format!("{mode} · {}", self.wall.policy.mode_label()),
+                        15.,
+                        if p.automatic { t.accent } else { t.text },
+                    )),
                     Action::AutoQuality,
                     cx,
                 ));
         }
         for (i, title) in choices {
-            let row = surface()
-                .w_full()
-                .h(px(48.))
-                .flex_shrink_0()
-                .gap(px(12.))
-                .px(px(16.))
-                .bg(rgb(if i == q { t.selected } else { t.card }))
+            let row = t
+                .row()
+                .when(i == q, |row| row.bg(rgb(t.selected)))
                 .child(
                     follows::clipped(title, 15., if i == q { t.accent } else { t.text }).min_w_0(),
                 )
+                .child(div().flex_1())
                 .when(i == q, |r| r.child(icon("check", 16., t.accent)));
             body = body.child(tap(row, Action::Quality(i), cx));
         }

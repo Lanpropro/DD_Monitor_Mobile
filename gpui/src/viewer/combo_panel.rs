@@ -403,9 +403,30 @@ impl Viewer {
                         .into(),
                 ));
                 footer = footer
-                    .child(button("重命名", C::Rename(id), false))
-                    .child(button("复制", C::Duplicate(id), false))
-                    .child(button("删除", C::Delete(id), false))
+                    .child(glyph_button(
+                        "rename",
+                        "重命名组合",
+                        Action::Combination(C::Rename(id)),
+                        false,
+                        t,
+                        cx,
+                    ))
+                    .child(glyph_button(
+                        "copy",
+                        "复制组合",
+                        Action::Combination(C::Duplicate(id)),
+                        false,
+                        t,
+                        cx,
+                    ))
+                    .child(glyph_button(
+                        "trash",
+                        "删除组合",
+                        Action::Combination(C::Delete(id)),
+                        false,
+                        t,
+                        cx,
+                    ))
                     .child(div().flex_1())
                     .child(button("用当前墙更新", C::Update(id), false))
                     .child(button("应用组合", C::Apply(id), true));
@@ -512,9 +533,12 @@ impl Viewer {
                             .font_weight(FontWeight::SEMIBOLD)
                             .flex_1(),
                     )
-                    .child(tap(
-                        surface().size(px(44.)).child(icon("close", 18., t.text)),
+                    .child(glyph_button(
+                        "close",
+                        "关闭组合",
                         Action::Combination(C::Cancel),
+                        false,
+                        t,
                         cx,
                     )),
             );

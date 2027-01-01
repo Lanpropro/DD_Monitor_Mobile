@@ -105,7 +105,7 @@ impl Viewer {
             }
             body = body
                 .child(line(&user.current, "退出网页登录", A::WebExit))
-                .child(note("B 站网页账号 · 只导入你选中的直播间。发言请在对应画面内长按「弹」，选择「发送弹幕」。".into()));
+                .child(note("B 站网页账号 · 只导入你选中的直播间。发言请在对应画面内长按弹幕图标，选择「发送弹幕」。".into()));
         } else {
             body = body
                 .child(line(

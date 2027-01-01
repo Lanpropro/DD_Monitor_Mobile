@@ -188,7 +188,7 @@ impl Viewer {
                 }
             } else {
                 list = list.child(note(
-                    "在直播墙长按「弹」选择本路显示方式。这里调整所有房间的默认样式和过滤。",
+                    "在直播墙长按弹幕图标选择本路显示方式。这里调整所有房间的默认样式和过滤。",
                 ));
             }
             list = list
@@ -413,13 +413,14 @@ impl Viewer {
                 .items_center()
                 .child(label(status, 14., MUTED));
         }
-        let action = |left: f32, title: &str, c| {
-            tap(
+        let action = |left: f32, name, title: &'static str, c| {
+            tool(
                 at(left, 0., 48., 48.)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(label(title.to_owned(), 19., WHITE)),
+                    .child(icon(name, 20., WHITE)),
+                title,
                 Action::Chat(c),
                 cx,
             )
@@ -444,8 +445,8 @@ impl Viewer {
                                 .font_weight(FontWeight::SEMIBOLD),
                         ),
                 )
-                .child(action(a - 96., "•••", C::Options))
-                .child(action(a - 48., "×", C::Close))
+                .child(action(a - 96., "more", "弹幕设置", C::Options))
+                .child(action(a - 48., "close", "关闭弹幕浮窗", C::Close))
                 .child(content)
                 .child(tap(
                     at(10., b - 48., a - 58., 44.)
@@ -478,7 +479,7 @@ impl Viewer {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(label("↘", 15., MUTED)),
+                        .child(icon("resize", 16., MUTED)),
                 ),
             Action::Stay,
             cx,

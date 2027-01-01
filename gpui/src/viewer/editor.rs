@@ -60,6 +60,20 @@ impl Viewer {
                 .gap(px(8.))
                 .flex_shrink_0()
         };
+        let symbol = |name, title: &'static str, action, active, enabled| {
+            if enabled {
+                glyph_button(name, title, Action::Grid(action), active, t, cx)
+            } else {
+                div()
+                    .size(px(48.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.46)
+                    .child(icon(name, 21., t.muted))
+            }
+        };
         let locked = draft.locked();
         let editable = !locked && !draft.preset();
         let grid = draft.grid();
@@ -173,7 +187,13 @@ impl Viewer {
                         editable && draft.second.is_some() && selected.is_some(),
                     ))
                     .child(button("拆分", Split, false, editable && draft.can_split()))
-                    .child(button("重置比例", Reset, false, !locked && line.is_some())),
+                    .child(symbol(
+                        "reset",
+                        "重置比例",
+                        Reset,
+                        false,
+                        !locked && line.is_some(),
+                    )),
             );
         let mut other = row();
         for (title, mode) in [("通用", None), ("横屏", Some(false)), ("竖屏", Some(true))] {
@@ -193,7 +213,7 @@ impl Viewer {
         );
         if !draft.preset() {
             name_row = tap(
-                name_row.child(label("命名", 14., t.accent)),
+                name_row.child(icon("rename", 18., t.accent)),
                 Action::Grid(Rename),
                 cx,
             );
@@ -209,14 +229,10 @@ impl Viewer {
             },
         );
         let adjustable = !locked && line.is_some();
-        let mut ratio = row().child(button(&line_title, NextLine, false, adjustable));
-        for (name, step) in [("−", -1), ("+", 1)] {
-            ratio = ratio.child(
-                button(name, Nudge(step), false, adjustable)
-                    .flex_none()
-                    .w(px(48.)),
-            );
-        }
+        let ratio = row()
+            .child(button(&line_title, NextLine, false, adjustable))
+            .child(symbol("minus", "减小比例", Nudge(-1), false, adjustable))
+            .child(symbol("plus", "增大比例", Nudge(1), false, adjustable));
         let pair = draft.pair();
         let adjacent = |forward: bool| {
             let n = layouts.len();
@@ -228,11 +244,13 @@ impl Viewer {
             Pair(index)
         };
         let pairing = row()
-            .child(
-                button("‹", adjacent(false), false, true)
-                    .flex_none()
-                    .w(px(48.)),
-            )
+            .child(symbol(
+                "back",
+                "上一个配对布局",
+                adjacent(false),
+                false,
+                true,
+            ))
             .child(
                 button(
                     pair.map_or("未关联", |i| layouts.name(i)),
@@ -242,21 +260,24 @@ impl Viewer {
                 )
                 .overflow_hidden(),
             )
-            .child(
-                button("›", adjacent(true), false, true)
-                    .flex_none()
-                    .w(px(48.)),
-            );
+            .child(symbol(
+                "right",
+                "下一个配对布局",
+                adjacent(true),
+                false,
+                true,
+            ));
         let controls = div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .w(px(if compact { left } else { panel_w - left - 64. }))
-            .child(name_row)
             .child(
                 row()
-                    .child(button("复制布局", Copy, false, true))
-                    .child(button(
+                    .child(name_row.flex_1().min_w_0())
+                    .child(symbol("copy", "复制布局", Copy, false, true))
+                    .child(symbol(
+                        if locked { "lock" } else { "unlock" },
                         if locked {
                             "解锁比例"
                         } else {
@@ -293,9 +314,12 @@ impl Viewer {
             );
         let head = row()
             .justify_between()
-            .child(tap(
-                label("取消", 15., t.accent).w(px(72.)).h_full(),
+            .child(glyph_button(
+                "back",
+                "取消编辑",
                 Action::Layouts,
+                false,
+                t,
                 cx,
             ))
             .child(t.heading(format!("编辑布局 · {} 格", tiles.len())))

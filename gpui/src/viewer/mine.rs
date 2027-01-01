@@ -11,6 +11,19 @@ pub(super) struct ProfileScroll {
     modules: [ScrollHandle; 3],
 }
 
+fn empty_link(title: &'static str, action: Action, t: Theme, cx: &Context<Viewer>) -> Div {
+    tap(
+        t.row()
+            .rounded(px(12.))
+            .hover(|style| style.bg(rgb(t.selected)))
+            .child(label(title, 15., t.text))
+            .child(div().flex_1())
+            .child(icon("chevron", 16., t.muted)),
+        action,
+        cx,
+    )
+}
+
 impl Viewer {
     pub(super) fn mine(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
         let p = &self.wall.profile;
@@ -35,7 +48,12 @@ impl Viewer {
             (w * 0.25).clamp(212., 360.)
         };
         let width = w - side;
-        let mut menu = div().flex().flex_col().w_full();
+        let mut menu = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .py(px(8.))
+            .px(px(if compact { 4. } else { 8. }));
         for &(key, title, glyph) in MENU {
             if let Some(name) = match key {
                 Section::History => Some("我的内容"),
@@ -44,44 +62,62 @@ impl Viewer {
                 Section::Accounts => Some("更多服务"),
                 _ => None,
             } {
-                menu = menu.when(!compact, |e| {
-                    e.child(
-                        label(name, 12., t.muted)
-                            .h(px(27.))
-                            .pl(px(20.))
-                            .justify_start()
-                            .flex_shrink_0(),
-                    )
+                menu = menu.child(if compact {
+                    div().h(px(1.)).my(px(5.)).mx(px(12.)).bg(rgb(t.line))
+                } else {
+                    label(name, 12., t.muted)
+                        .h(px(28.))
+                        .pl(px(12.))
+                        .justify_start()
+                        .flex_shrink_0()
                 });
             }
+            // Match Qt's SettingsCategoryDelegate, with a 48 px touch target.
             let active = key == p.section;
-            let item = t
-                .row()
-                .h(px(48.))
-                .bg(rgb(if active { t.selected } else { t.rail }))
-                .border_l(px(3.))
-                .border_color(rgb(if active { BLUE } else { t.rail }))
-                .child(icon(
-                    glyph,
-                    19.,
-                    if matches!(key, Section::Accounts | Section::Sync | Section::Settings) {
-                        if p.prefs.light {
-                            0xb93b66
-                        } else {
-                            0xfb90ad
-                        }
+            let color = match (active, compact) {
+                (true, true) => t.bg,
+                (true, false) => t.accent,
+                _ => t.muted,
+            };
+            let item = div()
+                .flex()
+                .items_center()
+                .h(px(40.))
+                .gap(px(12.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgba(0))
+                .when(active, |e| {
+                    if compact {
+                        e.bg(rgb(t.text))
                     } else {
-                        t.accent
-                    },
-                ))
+                        e.bg(rgb(t.selected)).border_color(rgb(t.accent))
+                    }
+                })
+                .when(!active, |e| e.hover(|style| style.bg(rgb(t.card))))
+                .child(icon(glyph, 20., color))
                 .when(compact, |e| e.px_0().justify_center())
                 .when(!compact, |e| {
                     e.child(
-                        label(title, 15., t.text)
+                        label(title, 15., color)
                             .when(active, |e| e.font_weight(FontWeight::SEMIBOLD)),
                     )
                 });
-            menu = menu.child(tap(item, Action::Profile(Open(key)), cx));
+            menu = menu.child(
+                tool(
+                    div()
+                        .h(px(48.))
+                        .py(px(4.))
+                        .px(px(3.))
+                        .flex_shrink_0()
+                        .child(item),
+                    title,
+                    Action::Profile(Open(key)),
+                    cx,
+                )
+                .aria_selected(active),
+            );
         }
         let menu_top = if compact { 0. } else { 136. };
         let sidebar = at(0., top, side, height)
@@ -93,11 +129,12 @@ impl Viewer {
                     at(0., 0., side, 88.)
                         .flex()
                         .items_center()
-                        .px(px(20.))
-                        .gap(px(14.))
+                        .px(px(16.))
+                        .gap(px(12.))
                         .child(
                             div()
                                 .size(px(52.))
+                                .flex_shrink_0()
                                 .rounded_full()
                                 .bg(rgb(t.selected))
                                 .flex()
@@ -121,7 +158,7 @@ impl Viewer {
                                         18.,
                                         t.text,
                                     )
-                                    .max_w(px(side - 108.))
+                                    .max_w(px(side - 96.))
                                     .font_weight(FontWeight::SEMIBOLD),
                                 )
                                 .child(label(
@@ -168,9 +205,18 @@ impl Viewer {
                             ]
                             .map(|(count, name, action)| {
                                 tap(
-                                    label(format!("{count} {name}"), 13., t.muted)
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(px(4.))
                                         .w(px(side / 3. - 1.))
-                                        .h(px(48.)),
+                                        .h(px(48.))
+                                        .child(
+                                            label(count.to_string(), 15., t.text)
+                                                .font_weight(FontWeight::SEMIBOLD),
+                                        )
+                                        .child(label(name, 13., t.muted)),
                                     action,
                                     cx,
                                 )
@@ -211,61 +257,58 @@ impl Viewer {
             .border_color(rgb(t.line))
             .child(label(title, 20., t.text).font_weight(FontWeight::SEMIBOLD));
         if p.section != Section::Home || p.draft.is_some() {
-            header = header.child(tap(
-                at(12., 6., 78., 52.)
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(icon("back", 18., t.accent))
-                    .child(label(
-                        if p.draft.is_some() {
-                            "取消"
-                        } else {
-                            "返回"
-                        },
-                        15.,
-                        t.accent,
-                    )),
+            let (glyph, hint) = if p.draft.is_some() {
+                ("close", "取消编辑")
+            } else {
+                ("back", "返回")
+            };
+            header = header.child(at(8., 8., 48., 48.).child(glyph_button(
+                glyph,
+                hint,
                 Action::Back,
+                false,
+                t,
                 cx,
-            ));
+            )));
         }
         if p.section == Section::Home {
             let actions = if p.draft.is_some() {
                 tap(
-                    label("保存", 15., t.accent).w(px(64.)).h(px(48.)),
+                    label("保存", 15., t.accent)
+                        .w(px(64.))
+                        .h(px(48.))
+                        .font_weight(FontWeight::SEMIBOLD),
                     Action::Profile(Apply),
                     cx,
                 )
             } else {
-                let tool = |glyph: &str, edit| {
-                    tap(
-                        div()
-                            .size(px(48.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                surface()
-                                    .size(px(40.))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(rgb(t.line))
-                                    .bg(rgb(t.card))
-                                    .child(icon(glyph, 20., t.text)),
-                            ),
-                        Action::Profile(edit),
-                        cx,
-                    )
+                let (glyph, hint) = if p.prefs.light {
+                    ("moon", "切换至深色")
+                } else {
+                    ("sun", "切换至浅色")
                 };
                 div()
                     .flex()
                     .gap(px(4.))
-                    .child(tool(if p.prefs.light { "moon" } else { "sun" }, Light))
-                    .child(tool("edit", Customize))
+                    .child(glyph_button(
+                        glyph,
+                        hint,
+                        Action::Profile(Light),
+                        false,
+                        t,
+                        cx,
+                    ))
+                    .child(glyph_button(
+                        "edit",
+                        "编辑常用功能",
+                        Action::Profile(Customize),
+                        false,
+                        t,
+                        cx,
+                    ))
             };
             header = header.child(
-                at(width - 126., 8., 106., 48.)
+                at(width - inset - 100., 8., 100., 48.)
                     .flex()
                     .justify_end()
                     .child(actions),
@@ -369,18 +412,14 @@ impl Viewer {
             .child(toggle(c.history.paused, false, t));
         body = body.child(tap(header, Action::Follow(F::PauseHistory), cx));
         if c.history.recent.is_empty() && !c.entries.iter().any(|e| e.visits > 0) {
-            return body.child(tap(
-                label(
-                    if c.history.paused {
-                        "已暂停记录，仍可正常观看"
-                    } else {
-                        "还没有历史，前往关注选择主播 ›"
-                    },
-                    15.,
-                    t.accent,
-                )
-                .h(px(64.)),
+            return body.child(empty_link(
+                if c.history.paused {
+                    "记录已暂停，前往关注"
+                } else {
+                    "暂无历史，前往关注"
+                },
                 Action::Page(Page::Follows),
+                t,
                 cx,
             ));
         }
@@ -395,7 +434,14 @@ impl Viewer {
                     t.muted,
                 ))
                 .child(tap(
-                    label("清空历史", 14., t.accent).h(px(46.)).w(px(90.)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(48.))
+                        .px(px(8.))
+                        .child(icon("trash", 18., t.muted))
+                        .child(label("清空历史", 14., t.text)),
                     Action::Follow(F::Open(FollowPanel::ClearHistory)),
                     cx,
                 )),
@@ -423,7 +469,7 @@ impl Viewer {
                 .when(w > 390., |e| {
                     e.child(label(format!("{}前", elapsed(v.time)), 13., t.muted))
                 })
-                .child(icon("right", 16., t.muted));
+                .child(icon("chevron", 16., t.muted));
             body = body.child(tap(row, Action::Follow(F::Recent(r.id)), cx));
         }
         body
@@ -434,11 +480,18 @@ impl Viewer {
         let row = |title: &str, detail: &str, a: Action| {
             tap(
                 t.row()
-                    .rounded(px(10.))
-                    .child(label(title.to_owned(), 15., t.text))
-                    .child(div().flex_1())
-                    .child(label(detail.to_owned(), 13., t.muted))
-                    .child(icon("right", 16., t.muted)),
+                    .rounded(px(12.))
+                    .hover(|style| style.bg(rgb(t.selected)))
+                    .child(
+                        super::follows::clipped(title.to_owned(), 15., t.text)
+                            .min_w_0()
+                            .flex_1(),
+                    )
+                    .child(
+                        super::follows::clipped(detail.to_owned(), 13., t.muted)
+                            .max_w(px(w * 0.42)),
+                    )
+                    .child(icon("chevron", 16., t.muted)),
                 a,
                 cx,
             )
@@ -446,7 +499,8 @@ impl Viewer {
         let switch = |title: &str, on: bool, a| {
             tap(
                 t.row()
-                    .rounded(px(10.))
+                    .rounded(px(12.))
+                    .hover(|style| style.bg(rgb(t.selected)))
                     .child(label(title.to_owned(), 15., t.text))
                     .child(div().flex_1())
                     .child(toggle(on, self.animate_switch, t)),
@@ -467,35 +521,60 @@ impl Viewer {
         if let Some(draft) = p.draft {
             for (i, &m) in draft.order.iter().enumerate() {
                 let count = draft.limits[m];
-                let step = |symbol: &'static str, next: u8| {
-                    let enabled = (1..=crate::profile::MODULE_LIMIT).contains(&next);
-                    let button =
-                        label(symbol, 21., if enabled { t.accent } else { t.muted }).size(px(48.));
-                    if enabled {
-                        tap(button, Action::Profile(SetLimit(m, next)), cx)
+                let step = |glyph, hint: &str, next: u8| {
+                    if (1..=crate::profile::MODULE_LIMIT).contains(&next) {
+                        glyph_button(
+                            glyph,
+                            format!("{hint}{}数量", MODULES[m]),
+                            Action::Profile(SetLimit(m, next)),
+                            false,
+                            t,
+                            cx,
+                        )
                     } else {
-                        button.opacity(0.45)
+                        div()
+                            .size(px(48.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.4)
+                            .child(icon(glyph, 18., t.muted))
                     }
                 };
                 let limit = div()
                     .flex()
                     .items_center()
                     .child(label("显示数量", 13., t.muted))
-                    .child(step("−", count - 1))
+                    .child(step("minus", "减少", count - 1))
                     .child(label(count.to_string(), 15., t.text).w(px(32.)))
-                    .child(step("+", count + 1));
+                    .child(step("plus", "增加", count + 1));
                 let mut row = t
                     .row()
                     .when(w < 520., |e| e.px(px(12.)).gap(px(6.)))
                     .child(label(MODULES[m], 15., t.text))
                     .child(div().flex_1())
-                    .child(tap(
-                        label(if i == 0 { "移至末尾" } else { "上移" }, 14., t.accent)
-                            .w(px(90.))
-                            .h(px(48.)),
-                        Action::Profile(Move(i)),
-                        cx,
-                    ))
+                    .child(if i == 0 {
+                        tap(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .h(px(48.))
+                                .child(icon("arrow-down", 18., t.muted))
+                                .child(label("置底", 13., t.text)),
+                            Action::Profile(Move(i)),
+                            cx,
+                        )
+                    } else {
+                        glyph_button(
+                            "arrow-up",
+                            format!("上移{}", MODULES[m]),
+                            Action::Profile(Move(i)),
+                            false,
+                            t,
+                            cx,
+                        )
+                    })
                     .child(tap(
                         div()
                             .w(px(52.))
@@ -522,7 +601,30 @@ impl Viewer {
         match p.section {
             Section::Settings => match p.detail {
                 None => {
-                    for group in crate::profile::SETTINGS_GROUPS {
+                    let icons: [&str; SETTINGS.len()] = [
+                        "person",
+                        "storage",
+                        "playback",
+                        "layout",
+                        "mixer",
+                        "heart",
+                        "sun",
+                        "filter",
+                        "diagnostics",
+                    ];
+                    body = body.gap(px(8.));
+                    let headings: [&str; crate::profile::SETTINGS_GROUPS.len()] =
+                        ["账号与数据", "观看体验", "外观与维护"];
+                    for (group, heading) in
+                        crate::profile::SETTINGS_GROUPS.into_iter().zip(headings)
+                    {
+                        body = body.child(
+                            label(heading, 13., t.muted)
+                                .h(px(24.))
+                                .pl(px(4.))
+                                .flex_shrink_0()
+                                .justify_start(),
+                        );
                         let mut card = div()
                             .flex()
                             .flex_col()
@@ -556,19 +658,25 @@ impl Viewer {
                             };
                             if row_index > 0 {
                                 card = card.child(
-                                    div().ml(px(18.)).h(px(1.)).flex_shrink_0().bg(rgb(t.line)),
+                                    div()
+                                        .ml(px(if w < 360. { 40. } else { 50. }))
+                                        .mr(px(18.))
+                                        .h(px(1.))
+                                        .flex_shrink_0()
+                                        .bg(rgb(t.line)),
                                 );
                             }
                             let item = t
                                 .row()
+                                .h(px(48.))
+                                .when(w < 360., |e| e.px(px(12.)).gap(px(8.)))
                                 .bg(rgba(0x00000000))
+                                .hover(|style| style.bg(rgb(t.selected)))
+                                .child(icon(icons[i], 20., t.muted))
                                 .child(label(SETTINGS[i], 15., t.text).flex_shrink_0())
                                 .child(div().flex_1())
-                                .child(
-                                    super::follows::clipped(info, 13., t.muted)
-                                        .max_w(px((w - 212.).max(80.))),
-                                )
-                                .child(icon("right", 16., t.muted));
+                                .child(super::follows::clipped(info, 13., t.muted).min_w_0())
+                                .child(icon("chevron", 16., t.muted));
                             card = card.child(tap(item, Action::Profile(Detail(i)), cx));
                         }
                         body = body.child(card);
@@ -819,22 +927,24 @@ impl Viewer {
                     };
                     body = body.child(
                         div()
-                            .h(px(44.))
+                            .h(px(48.))
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(t.heading(MODULES[m]))
-                            .child(tap(
+                            .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(4.))
-                                    .justify_end()
-                                    .w(px(94.))
-                                    .h(px(48.))
-                                    .child(label("查看更多", 14., t.muted))
-                                    .child(icon("right", 14., t.muted)),
+                                    .gap(px(10.))
+                                    .child(icon(["history", "layers", "heart"][m], 20., t.muted))
+                                    .child(t.heading(MODULES[m])),
+                            )
+                            .child(glyph_button(
+                                "chevron",
+                                format!("查看全部{}", MODULES[m]),
                                 dest,
+                                false,
+                                t,
                                 cx,
                             )),
                     );
@@ -893,9 +1003,10 @@ impl Viewer {
                             line = line.child(tap(card, Action::Follow(F::Pick(*i)), cx));
                         }
                         if entries.is_empty() {
-                            line = line.child(tap(
-                                label("还没有观看记录，前往关注 ›", 15., t.accent).h(px(50.)),
+                            line = line.child(empty_link(
+                                "暂无常看主播，前往关注",
                                 Action::Page(Page::Follows),
+                                t,
                                 cx,
                             ))
                         }
@@ -909,8 +1020,8 @@ impl Viewer {
                             line = line.child(tap(
                                 t.row()
                                     .rounded(px(12.))
-                                    .child(icon("layout", 20., t.accent))
-                                    .child(label("将当前直播墙保存为组合", 15., t.accent)),
+                                    .child(icon("plus", 18., t.accent))
+                                    .child(label("保存当前直播墙为组合", 15., t.text)),
                                 Action::Combination(crate::combinations::Edit::New),
                                 cx,
                             ));
@@ -921,24 +1032,12 @@ impl Viewer {
                             line = line.child(self.recent_card(visit, cw, t, cx));
                         }
                         if self.follows.data.history.recent.is_empty() {
-                            line = line.child(tap(
-                                label(
-                                    if self.follows.data.history.paused {
-                                        "已暂停记录，前往管理 ›"
-                                    } else {
-                                        "观看后会在这里显示，前往关注 ›"
-                                    },
-                                    15.,
-                                    t.accent,
-                                )
-                                .h(px(60.)),
-                                if self.follows.data.history.paused {
-                                    dest
-                                } else {
-                                    Action::Page(Page::Follows)
-                                },
-                                cx,
-                            ))
+                            let (title, action) = if self.follows.data.history.paused {
+                                ("记录已暂停，前往管理", dest)
+                            } else {
+                                ("暂无观看记录，前往关注", Action::Page(Page::Follows))
+                            };
+                            line = line.child(empty_link(title, action, t, cx));
                         }
                     }
                     body = body.child(

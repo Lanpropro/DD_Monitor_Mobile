@@ -14,11 +14,13 @@ mod tests {
         assert_eq!(cover_width(View::Cover, 4, 4, 1232., 528.), 1232.);
         assert_eq!(cover_width(View::List, 0, 4, 1232., 528.), 1232.);
         assert_eq!(cover_width(View::Cover, 0, 7, 1232., 528.), 1232.);
+        assert_eq!(cover_width(View::Cover, 0, 2, 1232., 528.), 1232.);
+        assert_eq!(cover_width(View::Cover, 0, 4, 680., 528.), 680.);
     }
 }
 
 fn cover_width(view: View, columns: usize, total: usize, width: f32, height: f32) -> f32 {
-    if view != View::Cover || columns != 0 || total > 4 || width < 720. {
+    if view != View::Cover || columns != 0 || !(3..=4).contains(&total) || width < 720. {
         return width;
     }
     // Two rows, each with a 12 px trailing gap, and one column gap.
@@ -216,6 +218,7 @@ impl Viewer {
         if view == View::Cover {
             card = card.bg(rgb(0x1b2630));
             let photo = self.room_image(r, false);
+            let photo_available = photo.is_some();
             if let Some(photo) = photo {
                 card = card.child(
                     img(photo)
@@ -237,18 +240,31 @@ impl Viewer {
                         }),
                 )
             }
-            let mut bottom = div()
-                .absolute()
-                .bottom(px(10.))
-                .left(px(13.))
-                .right(px(12.))
+            let mut caption = div()
                 .flex()
                 .flex_col()
-                .gap(px(3.));
-            bottom = bottom.child(clipped(title, 16., WHITE).font_weight(FontWeight::SEMIBOLD));
-            if f.data.details && h > 112. {
-                bottom = bottom.child(clipped(more, 13., 0xdddddf))
+                .flex_1()
+                .min_w_0()
+                .gap(px(3.))
+                .child(clipped(title, 17., WHITE).font_weight(FontWeight::SEMIBOLD));
+            if f.data.details && h > 112. && !more.is_empty() {
+                caption = caption.child(clipped(more, 13., 0xdedfe2))
             }
+            let bottom = div()
+                .absolute()
+                .bottom(px(13.))
+                .left(px(14.))
+                .right(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .when(w >= 260. && h >= 135. && photo_available, |row| {
+                    row.child(self.avatar(r, 38.))
+                })
+                .child(caption)
+                .when(w >= 360. && f.data.details, |row| {
+                    row.child(label(identity(r), 12., 0xdedfe2))
+                });
             card = card
                 .child(
                     div()
@@ -273,18 +289,7 @@ impl Viewer {
                         .flex()
                         .gap(px(10.))
                         .items_center()
-                        .child(badge(WHITE))
-                        .when(w >= 214., |b| {
-                            b.child(label(
-                                if w >= 325. || (w >= 280. && on_wall.is_none()) {
-                                    identity(r)
-                                } else {
-                                    "B 站".into()
-                                },
-                                12.,
-                                WHITE,
-                            ))
-                        }),
+                        .child(badge(WHITE)),
                 )
                 .child(bottom);
         } else if view == View::Avatar {
@@ -346,12 +351,7 @@ impl Viewer {
         } else {
             F::Open(Panel::Details(i))
         };
-        let mark = if f.multi {
-            active.map_or("○".into(), |n| (n + 1).to_string())
-        } else {
-            "•••".to_string()
-        };
-        let menu = tap(
+        let menu = tool(
             div()
                 .absolute()
                 .right_0()
@@ -369,8 +369,23 @@ impl Viewer {
                         } else {
                             rgba(0x111723b8)
                         })
-                        .child(label(mark, 14., WHITE)),
+                        .when(!f.multi, |b| b.child(icon("more", 20., WHITE)))
+                        .when(f.multi, |b| match active {
+                            Some(n) => b.child(label((n + 1).to_string(), 14., WHITE)),
+                            None => b.child(
+                                div()
+                                    .size(px(15.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(WHITE)),
+                            ),
+                        }),
                 ),
+            if f.multi {
+                "选择主播"
+            } else {
+                "主播详情"
+            },
             Action::Follow(action),
             cx,
         );
@@ -438,9 +453,25 @@ impl Viewer {
         } else {
             102.
         };
-        let wide = w >= 880.;
-        let pad = if wide { 24. } else { 16. };
-        let width = w - 2. * pad;
+        let narrow = w < 600.;
+        let warning = f.unreadable || f.unsaved || !f.failed.is_empty();
+        let filtered = c.status != Status::All || c.group != Group::All || !c.platform.is_empty();
+        let has_info = warning || f.target.is_some() || !f.message.is_empty() || f.pending() != 0;
+        let filters_top = top + if narrow { 108. } else { 54. };
+        let info_top = filters_top + 48.;
+        let y = info_top + if has_info { 54. } else { 14. };
+        let height = (h - y - bottom - if f.multi { 65. } else { 0. }).max(80.);
+        let available = w - if w >= 880. { 48. } else { 32. };
+        // Refresh progress and multi-select must not move the toolbar or change columns.
+        let width = cover_width(
+            c.view,
+            c.columns,
+            c.entries.len(),
+            available,
+            h - info_top - 14. - bottom,
+        );
+        let pad = (w - width) * 0.5;
+        let wide = width >= 824.;
         let mut header = at(pad, top, width, 50.)
             .flex()
             .items_center()
@@ -450,7 +481,18 @@ impl Viewer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_shrink_0(),
             )
-            .child(label(format!("{}", c.entries.len()), 15., t.muted));
+            .child(
+                label(
+                    if filtered || !f.query.is_empty() {
+                        format!("{} / {}", f.visible.len(), c.entries.len())
+                    } else {
+                        c.entries.len().to_string()
+                    },
+                    15.,
+                    t.muted,
+                )
+                .mr(px(6.)),
+            );
         let search = if f.query.is_empty() {
             if w >= 760. {
                 "搜索主播、房号或拼音"
@@ -508,23 +550,21 @@ impl Viewer {
                 Action::Follow(F::Prompt(Input::Search)),
                 cx,
             ))
-            .when(w >= 854., |row| row.child(div().flex_1()))
-            .child(tap(
-                surface()
-                    .size(px(48.))
-                    .bg(rgb(t.card))
-                    .child(icon("refresh", 19., t.text)),
+            .when(width >= 746., |row| row.child(div().flex_1()))
+            .child(glyph_button(
+                "refresh",
+                "刷新关注",
                 Action::Follow(F::Refresh),
+                f.pending() != 0,
+                t,
                 cx,
             ));
-        let narrow = w < 600.;
-        let mut filters_top = top + 60.;
         let search_row = if narrow {
-            filters_top += 54.;
             let actions = at(pad, top + 54., width, 48.)
                 .flex()
                 .items_center()
-                .gap(px(6.));
+                .justify_end()
+                .gap(px(2.));
             Some(std::mem::replace(&mut header, actions))
         } else {
             None
@@ -538,150 +578,169 @@ impl Viewer {
                 cx,
             ))
         } else if f.multi {
-            header = header.child(button("退出多选", F::Clear, true, t, cx))
+            header = header.child(glyph_button(
+                "multiselect",
+                "退出多选",
+                Action::Follow(F::Clear),
+                true,
+                t,
+                cx,
+            ));
         } else {
             header = header
-                .child(button("多选", F::Manage, false, t, cx))
-                .child(button("直接观看", F::Prompt(Input::Direct), false, t, cx))
-                .child(tap(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .h(px(48.))
-                        .px(px(14.))
-                        .rounded(px(10.))
-                        .bg(rgb(0x007ba8))
-                        .child(icon("add", 18., 0xffffff))
-                        .child(label("添加关注", 14., 0xffffff)),
-                    Action::Follow(F::Add),
+                .child(glyph_button(
+                    "multiselect",
+                    "多选",
+                    Action::Follow(F::Manage),
+                    false,
+                    t,
                     cx,
                 ))
+                .child(div().w(px(1.)).h(px(20.)).bg(rgb(t.line)))
+                .child(glyph_button(
+                    "filter_all",
+                    "直接观看",
+                    Action::Follow(F::Prompt(Input::Direct)),
+                    false,
+                    t,
+                    cx,
+                ))
+                .child(glyph_button(
+                    "add",
+                    "添加关注",
+                    Action::Follow(F::Add),
+                    true,
+                    t,
+                    cx,
+                ));
         }
         let mut filters = at(pad, filters_top, width, 48.)
             .flex()
             .items_center()
-            .gap(px(8.));
+            .gap(px(if width < 430. { 2. } else { 8. }));
         let name = match c.group {
             Group::All => "全部分组",
             Group::Special => "特别关注",
             Group::Frequent => "经常观看",
             Group::Folder(i) => c.groups[i].as_str(),
         };
-        filters = filters.child(tap(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(48.))
-                .px(px(12.))
-                .rounded(px(10.))
-                .bg(rgb(if c.group == Group::All {
-                    t.card
-                } else {
-                    t.selected
-                }))
-                .child(
-                    clipped(
-                        name.to_string(),
-                        14.,
+        if width < 430. {
+            filters = filters.child(glyph_button(
+                "folder",
+                name.to_owned(),
+                Action::Follow(F::Open(Panel::Groups)),
+                c.group != Group::All,
+                t,
+                cx,
+            ));
+        } else {
+            filters = filters.child(tap(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(48.))
+                    .pr(px(8.))
+                    .child(icon(
+                        "folder",
+                        19.,
                         if c.group == Group::All {
-                            t.text
+                            t.muted
                         } else {
                             t.accent
                         },
+                    ))
+                    .child(
+                        clipped(
+                            name.to_string(),
+                            14.,
+                            if c.group == Group::All {
+                                t.text
+                            } else {
+                                t.accent
+                            },
+                        )
+                        .max_w(px(if narrow {
+                            60.
+                        } else if wide {
+                            104.
+                        } else {
+                            88.
+                        })),
                     )
-                    .max_w(px(if wide { 104. } else { 88. })),
-                )
-                .child(icon("down", 14., t.muted)),
-            Action::Follow(F::Open(Panel::Groups)),
-            cx,
-        ));
-        let status = match c.status {
-            Status::All => "全部状态",
-            Status::Live => "直播中",
-            Status::Offline => "未开播",
-            Status::Unknown => "未知",
-        };
-        let track = || {
-            div()
-                .flex()
-                .items_center()
-                .rounded(px(10.))
-                .bg(rgb(t.rail))
-                .px(px(3.))
-                .h(px(44.))
-        };
-        let choice = |title: &'static str, action: F, active: bool| {
-            let text = label(title, 14., if active { t.accent } else { t.muted })
-                .px(px(12.))
-                .min_w(px(52.))
-                .h(px(38.))
-                .rounded(px(8.))
-                .when(active, |a| {
-                    a.bg(rgb(t.card)).font_weight(FontWeight::SEMIBOLD)
-                });
-            tap(
-                div().h(px(48.)).flex().items_center().child(text),
-                Action::Follow(action),
+                    .child(icon("down", 14., t.muted)),
+                Action::Follow(F::Open(Panel::Groups)),
                 cx,
-            )
-        };
+            ));
+        }
+
         if wide {
-            let mut statuses = track();
+            let mut statuses = div().flex().items_center().gap(px(4.));
             for (s, title) in [
                 (Status::All, "全部"),
                 (Status::Live, "直播中"),
                 (Status::Offline, "未开播"),
                 (Status::Unknown, "未知"),
             ] {
-                statuses = statuses.child(choice(title, F::Status(s), s == c.status));
+                let active = s == c.status;
+                let tab = label(title, 14., if active { t.accent } else { t.muted })
+                    .px(px(13.))
+                    .min_w(px(54.))
+                    .h(px(48.))
+                    .relative()
+                    .when(active, |v| {
+                        v.font_weight(FontWeight::SEMIBOLD).child(
+                            div()
+                                .absolute()
+                                .bottom(px(2.))
+                                .w(px(24.))
+                                .h(px(3.))
+                                .rounded_full()
+                                .bg(rgb(t.accent)),
+                        )
+                    });
+                statuses = statuses.child(tap(tab, Action::Follow(F::Status(s)), cx));
             }
             filters = filters.child(statuses);
         }
-        let filter = div()
-            .flex()
-            .items_center()
-            .h(px(48.))
-            .px(px(12.))
-            .gap(px(6.))
-            .child(icon(
-                "filter",
-                17.,
-                if c.platform.is_empty() {
-                    t.muted
-                } else {
-                    t.accent
-                },
-            ))
-            .child(label(if wide { "筛选与排序" } else { status }, 14., t.text));
         filters = filters
-            .child(tap(filter, Action::Follow(F::Open(Panel::Filters)), cx))
-            .child(div().flex_1());
-        let mut views = track();
-        for (v, title) in [
-            (View::Cover, "大卡片"),
-            (View::Compact, "紧凑"),
-            (View::Avatar, "头像"),
-            (View::List, "列表"),
+            .child(glyph_button(
+                "filter",
+                "筛选与排序",
+                Action::Follow(F::Open(Panel::Filters)),
+                !c.platform.is_empty() || (!wide && c.status != Status::All),
+                t,
+                cx,
+            ))
+            .child(div().flex_1())
+            .when(filtered && width >= 530., |row| {
+                row.child(glyph_button(
+                    "reset",
+                    "重置全部筛选",
+                    Action::Follow(F::Reset),
+                    false,
+                    t,
+                    cx,
+                ))
+            });
+        let mut views = div().flex().items_center();
+        for (v, name, title) in [
+            (View::Cover, "cards", "大卡片"),
+            (View::Compact, "plugins", "紧凑"),
+            (View::Avatar, "person", "头像"),
+            (View::List, "list", "列表"),
         ] {
-            views = views.child(choice(title, F::View(v), v == c.view))
+            views = views.child(glyph_button(
+                name,
+                title,
+                Action::Follow(F::View(v)),
+                v == c.view,
+                t,
+                cx,
+            ));
         }
-        let mut info_top = filters_top + 48.;
-        let view_row = if narrow {
-            info_top += 48.;
-            Some(
-                at(pad, filters_top + 48., width, 48.)
-                    .flex()
-                    .items_center()
-                    .child(views),
-            )
-        } else {
-            filters = filters.child(views);
-            None
-        };
-        let warning = f.unreadable || f.unsaved || !f.failed.is_empty();
-        let mut info = at(pad, info_top, width, 44.)
+        filters = filters.child(views);
+        let mut info = at(pad, info_top, width, 48.)
             .flex()
             .items_center()
             .gap(px(12.));
@@ -695,17 +754,8 @@ impl Viewer {
             format!("正在刷新 · 剩余 {} 位", f.pending())
         } else if !f.failed.is_empty() {
             format!("{} 位刷新失败，保留上次状态", f.failed.len())
-        } else if f.target.is_some() {
-            "点选主播直接放入目标格".into()
         } else {
-            format!(
-                "显示 {} 位  ·  {} 位直播中",
-                f.visible.len(),
-                f.visible
-                    .iter()
-                    .filter(|&&i| c.entries[i].room.live == Some(true))
-                    .count()
-            )
+            "点选主播直接放入目标格".into()
         };
         info = info.child(
             clipped(
@@ -726,25 +776,13 @@ impl Viewer {
         if warning {
             info = info.child(button("重试", F::Retry, true, t, cx))
         }
-        if !f.visible.is_empty()
-            && (c.status != Status::All || c.group != Group::All || !c.platform.is_empty())
-        {
-            info = info.child(tap(
-                label("重置全部筛选", 14., t.accent).h(px(44.)),
-                Action::Follow(F::Reset),
-                cx,
-            ))
-        }
         let mut page = div()
             .size_full()
             .bg(rgb(t.bg))
             .children(search_row)
             .child(header)
             .child(filters)
-            .children(view_row)
-            .child(info);
-        let y = info_top + 46.;
-        let height = (h - y - bottom - if f.multi { 65. } else { 0. }).max(80.);
+            .when(has_info, |page| page.child(info));
         let ids = if f.target.is_some() {
             f.visible
                 .iter()
@@ -793,9 +831,7 @@ impl Viewer {
                     }),
             );
         } else {
-            // Keep small rosters in two large 16:9 columns like the tablet mockup.
-            // Filtering does not resize cards. An explicit column count wins.
-            let width = cover_width(c.view, c.columns, c.entries.len(), width, height);
+            // Keep the grid aligned with the toolbar at every column count.
             let (ideal, min) = match c.view {
                 View::Cover => (485., 235.),
                 View::Compact => (337., 305.),
@@ -865,8 +901,22 @@ impl Viewer {
                 .child(div().flex_1());
             if !f.selected.is_empty() {
                 bar = bar
-                    .child(button("移除", F::Open(Panel::Remove), false, t, cx))
-                    .child(button("移至分组", F::Open(Panel::Move), false, t, cx))
+                    .child(glyph_button(
+                        "trash",
+                        "移除所选关注",
+                        Action::Follow(F::Open(Panel::Remove)),
+                        false,
+                        t,
+                        cx,
+                    ))
+                    .child(glyph_button(
+                        "folder",
+                        "移至分组",
+                        Action::Follow(F::Open(Panel::Move)),
+                        false,
+                        t,
+                        cx,
+                    ))
                     .child(button("预览上墙", F::Preview, true, t, cx))
             }
             page = page.child(bar)

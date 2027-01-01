@@ -72,6 +72,7 @@ mod gestures;
 mod mine;
 mod mixer;
 mod monitor_page;
+mod navigation;
 mod player_controls;
 mod transfer_panel;
 use crate::profile::Edit;
@@ -601,195 +602,6 @@ impl Viewer {
         cx.notify();
     }
 
-    fn pages(&self) -> [(Page, &'static str, &'static str); 3] {
-        let mut pages = PAGES;
-        if self.wall.profile.prefs.reverse {
-            pages.swap(0, 1);
-        }
-        pages
-    }
-
-    fn top_tabs(&self, width: f32, cx: &Context<Self>) -> Div {
-        let on_wall = self.wall.page == Page::Wall;
-        let theme = Theme::new(self.wall.profile.prefs.light);
-        let mut tabs = at(0., 0., width, TAB_HEIGHT)
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(!on_wall, |e| e.bg(rgb(theme.rail)));
-        for (page, title, glyph) in self.pages() {
-            let active = page == self.wall.page;
-            let color = if on_wall {
-                WHITE
-            } else if active {
-                theme.text
-            } else {
-                theme.muted
-            };
-            let item = if self.wall.profile.prefs.labels {
-                label(title, 15., color)
-            } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(glyph, 21., color))
-            }
-            .relative()
-            .w(px(104.))
-            .h(px(TAB_HEIGHT))
-            .when(active, |item| {
-                item.font_weight(FontWeight::SEMIBOLD).child(
-                    at(36., TAB_HEIGHT - 6., 32., 3.)
-                        .rounded_full()
-                        .bg(rgb(BLUE)),
-                )
-            });
-            tabs = tabs.child(tap(item, Action::Page(page), cx));
-        }
-        at(0., 0., width, TAB_HEIGHT)
-            .when(on_wall, |e| {
-                e.child(at(0., 0., width, TAB_HEIGHT + 28.).bg(linear_gradient(
-                    180.,
-                    linear_color_stop(rgba(0x0d1117ee), 0.20),
-                    linear_color_stop(rgba(0x0d111700), 1.),
-                )))
-            })
-            .child(tap(tabs, Action::Stay, cx))
-            .when(on_wall && width >= 700. && self.diagnostics.active(), |e| {
-                e.child(self.mark_problem(width - 132., 4., cx))
-            })
-    }
-
-    fn dock(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
-        let bar = self.wall.dock == Dock::Bar;
-        let narrow = bar && width < 520.;
-        let t = Theme::new(self.wall.profile.prefs.light);
-        let w = if bar { width } else { 330. };
-        let mut dock = at(
-            (width - w) / 2.,
-            height - 91.,
-            w,
-            if bar { 91. } else { 56. },
-        )
-        .flex()
-        .justify_center()
-        .items_center()
-        .gap(px(if narrow {
-            4.
-        } else if bar {
-            18.
-        } else {
-            5.
-        }))
-        .bg(if bar { rgb(t.rail) } else { rgba(0x181c23ed) })
-        .when(bar, |e| e.pb(px(29.)).border_t_1())
-        .when(!bar, |e| e.rounded(px(17.)).border_1())
-        .border_color(if bar { rgb(t.line) } else { rgba(0xffffff38) });
-        for (page, title, glyph) in self.pages() {
-            let active = self.wall.page == page;
-            let color = if bar {
-                if active {
-                    t.accent
-                } else {
-                    t.muted
-                }
-            } else if active {
-                0x4dd1ff
-            } else {
-                WHITE
-            };
-            let item = div()
-                .w(px(if narrow {
-                    (width - 114.) / 3.
-                } else if bar {
-                    104.
-                } else {
-                    96.
-                }))
-                .h(px(48.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .rounded(px(10.))
-                .when(active, |e| e.font_weight(FontWeight::SEMIBOLD))
-                .when(active && !bar, |e| e.bg(rgba(0x00a1d62e)))
-                .when(active && bar, |e| e.bg(rgb(t.selected)))
-                .child(icon(glyph, 21., color))
-                .when(self.wall.profile.prefs.labels, |e| {
-                    e.child(label(title, 15., color))
-                });
-            dock = dock.child(tap(item, Action::Page(page), cx));
-        }
-        if bar && self.wall.page == Page::Wall {
-            let name = self.wall.layouts.name(self.wall.preset).to_owned();
-            let used = self.wall.slots[..self.wall.capacity()]
-                .iter()
-                .flatten()
-                .count();
-            dock = dock
-                .child(tap(
-                    at(16., 6., ((width - 348.) / 2. - 20.).clamp(48., 222.), 48.)
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(icon("layout", 21., t.text))
-                        .when(width >= 600., |node| {
-                            node.child(follows::clipped(name, 15., t.text).min_w_0())
-                        })
-                        .when(!narrow, |e| e.child(icon("down", 14., t.muted))),
-                    Action::Layouts,
-                    cx,
-                ))
-                .when(
-                    width >= 720. && (!self.diagnostics.active() || width >= 1030.),
-                    |d| {
-                        d.child(
-                            at(width - 180., 8., 155., 44.)
-                                .flex()
-                                .items_center()
-                                .justify_end()
-                                .gap(px(10.))
-                                .child(div().size(px(7.)).rounded_full().bg(rgb(BLUE)))
-                                .child(label(
-                                    if used == 0 {
-                                        format!("{} 个空位", self.wall.capacity())
-                                    } else if self
-                                        .wall
-                                        .slots
-                                        .iter()
-                                        .flatten()
-                                        .any(|p| p.live.is_some())
-                                    {
-                                        format!("{used} / {} 路画面", self.wall.capacity())
-                                    } else {
-                                        format!("{used} 路画面   ·   待替换")
-                                    },
-                                    14.,
-                                    t.muted,
-                                )),
-                        )
-                    },
-                );
-        }
-        if self.diagnostics.active() && self.wall.page == Page::Wall && width >= 700. {
-            dock = dock.child(self.mark_problem(
-                if bar && width >= 1030. {
-                    width - 304.
-                } else if bar {
-                    width - 130.
-                } else {
-                    w + 12.
-                },
-                if bar { 8. } else { 6. },
-                cx,
-            ));
-        }
-        tap(dock, Action::Stay, cx)
-    }
-
     fn mark_problem(&self, x: f32, y: f32, cx: &Context<Self>) -> Div {
         tap(
             at(x, y, 108., 44.)
@@ -823,20 +635,21 @@ impl Viewer {
                     .items_center()
                     .gap(px(12.))
                     .child(label("我的关注", 18., t.text).font_weight(FontWeight::SEMIBOLD))
-                    .child(tap(
-                        label("查看全部 ›", 15., t.accent).h(px(48.)).px(px(10.)),
+                    .child(div().flex_1())
+                    .child(glyph_button(
+                        "external_link",
+                        "查看全部关注",
                         Action::AllFollows,
+                        false,
+                        t,
                         cx,
                     ))
-                    .child(div().flex_1())
-                    .child(tap(
-                        div()
-                            .size(px(48.))
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .child(icon("close", 18., t.text)),
+                    .child(glyph_button(
+                        "close",
+                        "收起关注",
                         Action::Page(Page::Wall),
+                        false,
+                        t,
                         cx,
                     )),
             );
@@ -1055,7 +868,7 @@ impl Viewer {
             if controls && !p.missing {
                 // Keep hit targets usable even at the minimum grid spacing.
                 if self.wall.status[p.room].compact_controls(width, available) {
-                    let compact = tap(
+                    let compact = tool(
                         surface()
                             .absolute()
                             .right(px(4.))
@@ -1063,8 +876,9 @@ impl Viewer {
                             .w(px(54.))
                             .h(px(48.))
                             .bg(rgba(0x101114d9))
-                            .child(label("•••", 18., WHITE))
+                            .child(icon("more", 21., WHITE))
                             .child(self.gesture_guard(Action::Compact, cx)),
+                        "更多播放控制",
                         Action::Compact,
                         cx,
                     );
@@ -1121,7 +935,7 @@ impl Viewer {
             wall = wall.child(self.dividers(width, height));
         }
         if self.visible && !self.wall.drawer_open() && self.wall.dock != Dock::Bar {
-            wall = wall.child(tap(
+            wall = wall.child(tool(
                 at(16., height - 87., 48., 48.)
                     .bg(rgba(0x25272cf5))
                     .border_1()
@@ -1131,6 +945,7 @@ impl Viewer {
                     .items_center()
                     .justify_center()
                     .child(icon("layout", 23., WHITE)),
+                "切换布局",
                 Action::Layouts,
                 cx,
             ));
@@ -1310,7 +1125,7 @@ impl Viewer {
                 let ch = ((height - 230.) / 3.).clamp(88., 138.);
                 let count = self.wall.layouts.len();
                 let bw = cw * cols as f32 + gaps;
-                let button_width = |normal| if compact { (bw - 12.) / 3. } else { normal };
+
                 let mut cards = div()
                     .w(px(bw))
                     .h(px((ch + 12.) * count.div_ceil(cols) as f32))
@@ -1345,25 +1160,7 @@ impl Viewer {
                     );
                     cards = cards.child(tap(card, Action::Layout(i), cx));
                 }
-                let edit = tap(
-                    surface()
-                        .w(px(button_width(214.)))
-                        .h(px(48.))
-                        .bg(rgb(t.card))
-                        .gap(px(8.))
-                        .when(!compact, |e| e.child(icon("layout", 18., t.accent)))
-                        .child(label(
-                            if compact {
-                                "编辑布局"
-                            } else {
-                                "编辑当前布局 / 新建"
-                            },
-                            15.,
-                            t.text,
-                        )),
-                    Action::Grid(GridAction::Open),
-                    cx,
-                );
+                let locked = self.wall.layouts.locked(self.wall.preset);
                 let body = div()
                     .w(px(bw))
                     .flex()
@@ -1381,41 +1178,35 @@ impl Viewer {
                         div()
                             .flex()
                             .w_full()
-                            .justify_between()
+                            .gap(px(6.))
                             .items_center()
-                            .child(edit)
-                            .child(tap(
-                                surface()
-                                    .w(px(button_width(136.)))
-                                    .h(px(48.))
-                                    .bg(rgb(t.card))
-                                    .child(label("直播间组合", 15., t.text)),
-                                Action::Combination(crate::combinations::Edit::Browse),
+                            .child(glyph_button(
+                                "edit",
+                                "编辑布局或新建布局",
+                                Action::Grid(GridAction::Open),
+                                false,
+                                t,
                                 cx,
                             ))
-                            .child(tap(
-                                surface()
-                                    .w(px(button_width(156.)))
-                                    .h(px(48.))
-                                    .bg(rgb(t.card))
-                                    .child(label(
-                                        if self.wall.layouts.locked(self.wall.preset) {
-                                            if compact {
-                                                "解锁"
-                                            } else {
-                                                "解锁分隔比例"
-                                            }
-                                        } else {
-                                            if compact {
-                                                "锁定"
-                                            } else {
-                                                "锁定分隔比例"
-                                            }
-                                        },
-                                        15.,
-                                        t.text,
-                                    )),
+                            .child(glyph_button(
+                                "layers",
+                                "直播间组合",
+                                Action::Combination(crate::combinations::Edit::Browse),
+                                false,
+                                t,
+                                cx,
+                            ))
+                            .child(div().flex_1())
+                            .child(glyph_button(
+                                if locked { "lock" } else { "unlock" },
+                                if locked {
+                                    "解锁分隔比例"
+                                } else {
+                                    "锁定分隔比例"
+                                },
                                 Action::Lock,
+                                locked,
+                                t,
                                 cx,
                             )),
                     );
@@ -1507,15 +1298,7 @@ impl Viewer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(tap(
-                surface()
-                    .size(px(48.))
-                    .bg(rgb(t.card))
-                    .rounded_full()
-                    .child(icon("close", 18., t.text)),
-                Action::Dismiss,
-                cx,
-            ));
+            .child(glyph_button("close", "关闭", Action::Dismiss, false, t, cx));
         let panel = div()
             .p(px(20.))
             .rounded(px(16.))

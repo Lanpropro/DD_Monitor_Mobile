@@ -104,6 +104,8 @@ mod tests {
         fs::write(dir.join("display-v1"), [18, 5, 0, 1, 2, 7])?;
         let (old, auto) = read_options(&dir).unwrap();
         assert!(auto);
+        assert!(old.labels);
+        assert!(!Preferences::default().labels);
         assert!(!old.auto_picture);
         assert_eq!(old.limits, [12, 12, 16]);
         let p = Preferences {

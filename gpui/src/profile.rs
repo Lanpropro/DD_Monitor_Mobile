@@ -19,9 +19,9 @@ pub enum Section {
 pub const MENU: &[(Section, &str, &str)] = &[
     (Section::Home, "常用功能", "plugins"),
     (Section::History, "历史记录", "history"),
-    (Section::Sets, "直播间组合", "layout"),
+    (Section::Sets, "直播间组合", "layers"),
     (Section::Groups, "主播分组", "folder"),
-    (Section::Monitor, "主播监控", "pulse"),
+    (Section::Monitor, "主播监控", "monitor"),
     #[cfg(feature = "developer-tools")]
     (Section::Tools, "功能中心", "wall"),
     #[cfg(feature = "developer-tools")]
@@ -88,7 +88,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             light: false,
-            labels: true,
+            labels: false,
             reverse: false,
             timeout: 5,
             reduced: false,

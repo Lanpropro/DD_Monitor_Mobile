@@ -7,41 +7,105 @@ pub fn picture(data: &[u8]) -> Arc<RenderImage> {
         .expect("valid embedded artwork")
 }
 
-pub fn icon(name: &str, size: f32, color: u32) -> impl IntoElement {
-    let path = match name {
-        "search" => "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6",
-        "person" => "M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21a8 7 0 0 1 16 0",
-        "history"=>"M3 12a9 9 0 1 0 3-7L3 8m0-5v5h5m4-1v6l4 2",
-        "bag"=>"M4 7h16l2 14H2zM9 9V5a3 3 0 1 1 6 0v4",
-        "folder"=>"M2 6v14h20V6H11L9 4H2Zm0 4h20",
-        "pulse"=>"M2 12h5l3-8 4 16 3-8h5",
-        "right"=>"M9 5l7 7-7 7",
-        "back"=>"M15 5l-7 7 7 7",
-        "wall" => "M3 4h18v14H3z M8 22h8 M12 18v4 M9 4v14 M9 11h12",
-        "heart" => "M12 21C9 18 2 14 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 6-7 10-10 13Z",
-        "plugins" => "M3 4h6v6H3z M14 4h6v6h-6z M3 15h6v6H3z M14 18h7 M17.5 14.5v7",
-        "settings" => "M10 2h4l.8 3 2 .9 2.8-1.2 2 3.6L19.4 11v2l2.2 2.7-2 3.6-2.8-1.2-2 .9-.8 3h-4l-.8-3-2-.9-2.8 1.2-2-3.6L4.6 13v-2L2.4 8.3l2-3.6 2.8 1.2 2-.9z M15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 1 1 6.8 0",
-        "layout" => "M3 3h18v18H3z M14 3v18 M14 12h7",
-        "play" => "M6 3v18l14-9Z",
-        "pause" => "M7 4h2v16H7z M15 4h2v16h-2z",
-        "mute" => "M3 9h4l5-5v16l-5-5H3z M16 9l6 6m0-6-6 6",
-        "sound" => "M2 9h4l5-5v16l-5-5H2z M15 8q4 4 0 8 M18 5q7 7 0 14",
-        "expand" => "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6",
-        "shrink" => "M9 3v6H3 M21 9h-6V3 M15 21v-6h6 M3 15h6v6",
-        "refresh" => "M20 10a8.5 8.5 0 1 0-1 7 M20 4v6h-6",
-        "close" => "M5 5l14 14M19 5 5 19",
-        "down" => "M5 9l7 7 7-7",
-        "edit" => "M5 15L17 3l4 4-12 12-5 1zM14 6l4 4",
-        "moon" => "M20.5 14.4A9 9 0 0 1 9.6 3.5a9 9 0 1 0 10.9 10.9Z",
-        "sun" => "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
-        "filter" => "M3 6h7m4 0h7M3 12h2m4 0h12M3 18h11m4 0h3M14 6a2 2 0 1 0-4 0 2 2 0 0 0 4 0M9 12a2 2 0 1 0-4 0 2 2 0 0 0 4 0M18 18a2 2 0 1 0-4 0 2 2 0 0 0 4 0",
-        "add" => "M4 12h16M12 4v16",
-        "check" => "M4 12l5 5L20 6",
-        _ => unreachable!(),
+// Snapshot of Qt's PATHS / ICONS constants, refreshed by tools/sync_desktop_icons.py.
+fn desktop_paths() -> &'static std::collections::HashMap<&'static str, String> {
+    static PATHS: std::sync::LazyLock<std::collections::HashMap<&str, String>> =
+        std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../assets/desktop/navigation.json"))
+                .expect("desktop navigation icons")
+        });
+    &PATHS
+}
+
+fn svg(name: &str, color: u32) -> String {
+    let tint = format!("#{color:06x}");
+    let file = match name {
+        "refresh" => include_str!("../assets/desktop/tabler-reload.svg"),
+        "history" => include_str!("../assets/desktop/history.svg"),
+        "settings" => include_str!("../assets/desktop/settings.svg"),
+        "sound" => include_str!("../assets/desktop/volume-2.svg"),
+        "mute" => include_str!("../assets/desktop/volume-x.svg"),
+        "expand" => include_str!("../assets/desktop/maximize.svg"),
+        "shrink" => include_str!("../assets/desktop/minimize.svg"),
+        "comments" => include_str!("../assets/desktop/lucide-message-square-text.svg"),
+        "comments-off" => include_str!("../assets/desktop/message-square-off.svg"),
+        _ => "",
     };
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="#{color:06x}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>"##
-    );
+    if !file.is_empty() {
+        return file
+            .replace(" width=\"24\"", "")
+            .replace(" height=\"24\"", "")
+            .replacen("<svg", "<svg width=\"60\" height=\"60\"", 1)
+            .replace("currentColor", &tint);
+    }
+
+    let key = match name {
+        "heart" | "heart-on" => "follow",
+        "person" => "streamer_defaults",
+        "plugins" => "functions",
+        "filter" => "settings",
+        "folder" => "open_folder",
+        "sun" => "appearance",
+        "add" => "plus",
+        "swap" => "replace",
+        _ => name,
+    };
+    let body = match key {
+        // Qt PauseButton's rounded bars and centred triangle, in a 24-unit viewBox.
+        "play" => r#"<path d="M8.667 6 18.667 12 8.667 18Z"/>"#,
+        "pause" => {
+            r#"<rect x="6.8" y="6" width="3.6" height="12" rx="1.3"/><rect x="13.6" y="6" width="3.6" height="12" rx="1.3"/>"#
+        }
+        "monitor" => {
+            r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M5 12h4l2-4 3 8 2-4h3"/>"#
+        }
+        "mixer" => {
+            r#"<path d="M5 3v10m0 4v4M12 3v4m0 4v10M19 3v9m0 4v5"/><circle cx="5" cy="15" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="14" r="2"/>"#
+        }
+        "headphones" => {
+            r#"<path d="M3 16v-4a9 9 0 0 1 18 0v4"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/>"#
+        }
+        "layers" => r#"<path d="M2 8l10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/>"#,
+        "lock" => {
+            r#"<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/>"#
+        }
+        "unlock" => {
+            r#"<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0M12 15v2"/>"#
+        }
+        "trash" => r#"<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>"#,
+        "resize" => r#"<path d="M4 20 20 4M12 20l8-8M19 21l2-2"/>"#,
+        "minus" => r#"<path d="M5 12h14"/>"#,
+        "list" => r#"<path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/>"#,
+        "cards" => r#"<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 16h7"/>"#,
+
+        "arrow-up" => r#"<path d="M12 20V4m-7 7 7-7 7 7"/>"#,
+        "arrow-down" => r#"<path d="M12 4v16m-7-7 7 7 7-7"/>"#,
+        "bag" => r#"<path d="M4 7h16l2 14H2zM9 9V5a3 3 0 1 1 6 0v4"/>"#,
+        // The tile speaker uses the VolumeButton outline. Its L/R indicators are drawn at runtime.
+        "speaker" => r#"<path d="M1 10h3.5L9 6v12l-4.5-4H1Z"/>"#,
+        "right" | "chevron" => r#"<path d="M9 5l7 7-7 7"/>"#,
+        "back" => r#"<path d="M15 5l-7 7 7 7"/>"#,
+        "down" => r#"<path d="M5 9l7 7 7-7"/>"#,
+        "moon" => r#"<path d="M20.5 14.4A9 9 0 0 1 9.6 3.5a9 9 0 1 0 10.9 10.9Z"/>"#,
+        "check" => r#"<path d="M4 12l5 5L20 6"/>"#,
+        _ => desktop_paths()[key].as_str(),
+    };
+    let fill = if matches!(name, "play" | "pause" | "heart-on" | "more") {
+        tint.as_str()
+    } else {
+        "none"
+    };
+    let stroke = if matches!(name, "play" | "pause") {
+        "none"
+    } else {
+        tint.as_str()
+    };
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 24 24" stroke="{stroke}" fill="{fill}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
+    )
+}
+
+pub fn icon(name: &str, size: f32, color: u32) -> impl IntoElement {
     thread_local! {
         static ICONS: std::cell::RefCell<std::collections::HashMap<(String,u32),Arc<RenderImage>>> = Default::default();
     }
@@ -49,8 +113,77 @@ pub fn icon(name: &str, size: f32, color: u32) -> impl IntoElement {
         icons
             .borrow_mut()
             .entry((name.to_owned(), color))
-            .or_insert_with(|| picture(svg.as_bytes()))
+            .or_insert_with(|| picture(svg(name, color).as_bytes()))
             .clone()
     });
     img(glyph).size(px(size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_tools_are_tinted_and_renderable() {
+        for name in desktop_paths().keys().copied().chain([
+            "refresh",
+            "sound",
+            "mute",
+            "expand",
+            "shrink",
+            "play",
+            "pause",
+            "comments",
+            "comments-off",
+            "filter",
+            "settings",
+            "wall",
+            "heart-on",
+            "person",
+            "history",
+            "cards",
+            "list",
+            "mixer",
+            "headphones",
+            "minus",
+            "trash",
+            "monitor",
+            "unlock",
+            "lock",
+            "layers",
+            "speaker",
+            "resize",
+            "arrow-up",
+            "arrow-down",
+            "chevron",
+            "add",
+            "plugins",
+            "bag",
+            "moon",
+            "sun",
+            "back",
+            "check",
+            "down",
+            "folder",
+        ]) {
+            let data = svg(name, 0x00a1d6);
+            assert!(
+                data.contains("#00a1d6") && !data.contains("currentColor"),
+                "{name}"
+            );
+            let pixels = picture(data.as_bytes());
+            let bytes = pixels.as_bytes(0).unwrap();
+            let side = (60. * gpui::SMOOTH_SVG_SCALE_FACTOR) as i32;
+            assert_eq!(
+                pixels.size(0),
+                gpui::size(gpui::DevicePixels(side), gpui::DevicePixels(side)),
+                "{name}"
+            );
+            assert!(bytes.chunks_exact(4).any(|pixel| pixel[3] > 0), "{name}");
+        }
+        assert!(svg("heart", 0).contains(&desktop_paths()["follow"]));
+        assert!(svg("swap", 0).contains(&desktop_paths()["replace"]));
+        assert_ne!(svg("comments", 0), svg("comments-off", 0));
+        assert_ne!(svg("heart", 0), svg("heart-on", 0));
+    }
 }
