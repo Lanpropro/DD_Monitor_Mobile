@@ -2,32 +2,34 @@ use super::*;
 use crate::grid::GridAction::{self, *};
 
 impl Viewer {
-    pub(super) fn dividers(&self, w: f32, h: f32) -> Div {
-        let mut handles = div().absolute().top_0().left_0();
-        if self.wall.layouts.locked(self.wall.preset) {
-            return handles;
-        }
-        for edge in self.wall.layouts.edges(self.wall.preset) {
-            let d = edge.divider;
-            let active = self
-                .divider
-                .is_some_and(|a| a.vertical == d.vertical && a.index == d.index);
-            let mid = (edge.start + edge.end) / 2.;
-            let span = (edge.end - edge.start) * if d.vertical { h } else { w };
-            let len = (span * 0.4).min(48.);
-            let handle = if d.vertical {
-                at(w * edge.position - 2., h * mid - len / 2., 4., len)
-            } else {
-                at(w * mid - len / 2., h * edge.position - 2., len, 4.)
-            };
-            handles =
-                handles.child(
-                    handle
-                        .rounded_full()
-                        .bg(rgb(if active { BLUE } else { MUTED })),
-                );
-        }
-        handles
+    // Clip the desktop WallPaneBorder outline to the side being dragged.
+    pub(super) fn active_edge(&self, tile: Div, slot: usize, width: f32, height: f32) -> Div {
+        let Some(drag) = self.divider.filter(|drag| drag.slot == slot) else {
+            return tile;
+        };
+        let (x, y, w, h) = if drag.divider.vertical {
+            (
+                if drag.trailing { width - 10. } else { 0. },
+                0.,
+                10.,
+                height,
+            )
+        } else {
+            (
+                0.,
+                if drag.trailing { height - 10. } else { 0. },
+                width,
+                10.,
+            )
+        };
+        tile.child(
+            at(x, y, w, h).overflow_hidden().child(
+                at(-x, -y, width, height)
+                    .rounded(px(10.))
+                    .border(px(3.))
+                    .border_color(rgb(0x38bdf8)),
+            ),
+        )
     }
 
     pub(super) fn editor(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {

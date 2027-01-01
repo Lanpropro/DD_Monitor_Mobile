@@ -119,7 +119,7 @@ struct Viewer {
     live_clock: Option<Task<()>>,
     audience: audience::Audience,
     tool_notice: Option<(&'static str, Task<()>)>,
-    divider: Option<crate::grid::Divider>,
+    divider: Option<gestures::BorderDrag>,
     gesture: gestures::Interaction,
     expiry: Option<Task<()>>,
     scheduled: Option<Instant>,
@@ -942,6 +942,7 @@ impl Viewer {
                     .bg(rgba(0x00a1d633)),
             );
         }
+        let tile = self.active_edge(tile, i, width, r.h * h - 6.);
         self.gesture_tile(tile, i, cx)
     }
 
@@ -957,9 +958,6 @@ impl Viewer {
             .enumerate()
         {
             wall = wall.child(self.tile(i, r, width, height, cx));
-        }
-        if self.visible && !self.wall.drawer_open() {
-            wall = wall.child(self.dividers(width, height));
         }
         if self.visible && !self.wall.drawer_open() && self.wall.dock != Dock::Bar {
             wall = wall.child(tool(
@@ -1413,6 +1411,15 @@ impl Render for Viewer {
                 if v.desktop.prompt.is_some() {
                     v.prompt_key(e, _window, cx);
                     cx.stop_propagation();
+                    return;
+                }
+                if e.keystroke.key == "escape" && v.divider.is_some() {
+                    cx.stop_propagation();
+                    v.cancel_gesture();
+                    if v.visible {
+                        v.wake(cx);
+                    }
+                    cx.notify();
                     return;
                 }
                 if e.keystroke.key == "escape"

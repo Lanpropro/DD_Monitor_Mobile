@@ -62,7 +62,41 @@ enum Target {
     Slot(usize),
     Button(Action),
     Volume(VolumeDrag),
-    Boundary(Option<Divider>),
+    Boundary(Option<BorderDrag>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BorderDrag {
+    pub(super) divider: Divider,
+    pub(super) slot: usize,
+    pub(super) trailing: bool,
+    offset: f32,
+}
+
+impl BorderDrag {
+    fn new(divider: Divider, slot: usize, rect: Rect, x: f32, y: f32) -> Self {
+        let (p, start, length) = if divider.vertical {
+            (x, rect.x, rect.w)
+        } else {
+            (y, rect.y, rect.h)
+        };
+        let trailing = p > start + length / 2.;
+        let edge = if trailing { start + length } else { start };
+        Self {
+            divider,
+            slot,
+            trailing,
+            offset: p - edge,
+        }
+    }
+
+    fn position(self, x: f32, y: f32) -> (f32, f32) {
+        if self.divider.vertical {
+            (x - self.offset, y)
+        } else {
+            (x, y - self.offset)
+        }
+    }
 }
 
 struct Press {
@@ -367,14 +401,20 @@ impl Viewer {
             let (w, h) = size(window);
             let h = self.wall.content_height(h, self.visible);
             let layouts = &self.wall.layouts;
-            if layouts.hit_divider(self.wall.preset, x, y, w, h).is_some() {
-                return Some(Target::Boundary(layouts.divider(
-                    self.wall.preset,
-                    x,
-                    y,
-                    w,
-                    h,
-                )));
+            if let Some(d) = layouts.divider(self.wall.preset, x, y, w, h) {
+                let rect = self.wall.rectangles(self.wall.preset)[i];
+                return Some(Target::Boundary(Some(BorderDrag::new(
+                    d,
+                    i,
+                    rect,
+                    x / w,
+                    y / h,
+                ))));
+            }
+            if layouts.locked(self.wall.preset)
+                && layouts.hit_divider(self.wall.preset, x, y, w, h).is_some()
+            {
+                return Some(Target::Boundary(None));
             }
         }
         Some(Target::Slot(i))
@@ -500,7 +540,9 @@ impl Viewer {
         self.gesture.feedback = None;
         self.drag = None;
         if let Some(d) = self.divider.take() {
-            self.wall.layouts.cancel_divider(self.wall.preset, d);
+            self.wall
+                .layouts
+                .cancel_divider(self.wall.preset, d.divider);
         }
         if let Some(pair) = self.gesture.pair.take() {
             if let Some(p) = &mut self.wall.slots[pair.slot] {
@@ -613,6 +655,10 @@ impl Viewer {
             Target::Boundary(d) => {
                 if binding(Trigger::Divider) == Command::Resize {
                     self.divider = d;
+                    if self.divider.is_some() {
+                        cx.notify();
+                        return;
+                    }
                 }
             }
             Target::Slot(i) if self.wall.slots[i].is_some() => {
@@ -741,15 +787,18 @@ impl Viewer {
             return;
         }
         let ended = e.phase == TouchPhase::Ended;
-        if let Some(d) = self.divider {
+        if let Some(drag) = self.divider {
             let h = self.wall.content_height(h, self.visible);
+            let (x, y) = drag.position(x / w, y / h);
             self.wall
                 .layouts
-                .move_divider(self.wall.preset, d, x / w, y / h);
+                .move_divider(self.wall.preset, drag.divider, x, y);
             if ended {
                 self.divider = None;
                 self.persist();
-                self.wake(cx);
+                if self.visible {
+                    self.wake(cx);
+                }
                 log::info!("divider updated");
             }
             cx.notify();
@@ -1116,6 +1165,37 @@ mod tests {
 
     fn track(width: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(10.), px(20.)), gpui::size(px(width), px(48.)))
+    }
+
+    #[test]
+    fn border_drag_keeps_the_touched_side_and_initial_offset() {
+        let wall = Wall::default();
+        let rects = wall.rectangles(wall.preset);
+        for (slot, x, y, vertical, trailing) in [
+            (0, 592., 120., true, true),
+            (1, 608., 120., true, false),
+            (0, 100., 392., false, true),
+            (3, 100., 408., false, false),
+        ] {
+            let d = wall.layouts.divider(wall.preset, x, y, 900., 600.).unwrap();
+            let drag = super::BorderDrag::new(d, slot, rects[slot], x / 900., y / 600.);
+            assert_eq!(
+                (drag.slot, drag.divider.vertical, drag.trailing),
+                (slot, vertical, trailing)
+            );
+            let (nx, ny) = drag.position(x / 900., y / 600.);
+            assert!(((if vertical { nx } else { ny }) - 2. / 3.).abs() < 0.0001);
+            let (nx, ny) = drag.position(x / 900. + 0.05, y / 600. + 0.05);
+            assert!(((if vertical { nx } else { ny }) - 2. / 3. - 0.05).abs() < 0.0001);
+        }
+        assert!(wall
+            .layouts
+            .hit_divider(wall.preset, 300., 120., 900., 600.)
+            .is_none());
+        assert!(wall
+            .layouts
+            .hit_divider(wall.preset, 587., 120., 900., 600.)
+            .is_none());
     }
 
     #[test]

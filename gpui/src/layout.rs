@@ -85,7 +85,7 @@ impl Edge {
         } else {
             ((y - self.position * h).abs(), x / w)
         };
-        (across <= 22. && (self.start..=self.end).contains(&along)).then_some(across)
+        (across <= 12. && (self.start..=self.end).contains(&along)).then_some(across)
     }
 }
 
