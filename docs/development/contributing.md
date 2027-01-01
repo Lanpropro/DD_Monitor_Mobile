@@ -2,6 +2,8 @@
 
 > 仅在 DD_Monitor_Mobile 仓库工作。基础规则见[贡献指南](../../CONTRIBUTING.md)，旧端拆分见[迁移记录](../migration.md)。
 
+构建前确认输出路径，收尾核对临时副本与验收基线。交接或空间不足时按[清理与归档要求](build-storage.md)先盘点。
+
 ## 选择正确的入口
 
 先核对当前目录、分支、未提交文件与远端基线。历史上 GPUI 位于 `function/gpui-prototype`，基线为 `16ad818`。尚未集成实验的分支可能没有下列入口，不能将 Flutter 启动成功当作 GPUI 验收。
