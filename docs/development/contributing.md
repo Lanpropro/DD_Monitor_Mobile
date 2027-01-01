@@ -15,6 +15,8 @@ cargo test --locked --manifest-path gpui/Cargo.toml --lib
 git diff --check
 ```
 
+Windows 预览另执行 `cargo test --locked --manifest-path gpui/Cargo.toml --features windows-preview --lib` 和 `run.cmd --gpui-preview`。真机脚本回归用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File gpui\tests\mirror.ps1`，运行时不会连接设备。投屏、安装和 ARM64 网页实验流程见[开发说明](../../gpui/README.md)。
+
 仅制作 ARM64 内部试用包时执行 `run.cmd --gpui-pilot`。这个入口不启动模拟器，也不向设备安装。按[试用包核对](release.md)检查最终 APK，并附[试用说明](../testing/tablet-pilot.md)。
 
 需要设备验收时，实验包在[构建环境](../../gpui/README.md)齐备、指定平板模拟器启动后，从根目录执行下列命令。

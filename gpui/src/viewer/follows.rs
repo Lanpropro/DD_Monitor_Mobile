@@ -181,7 +181,10 @@ impl Viewer {
             .bg(rgb(t.card));
         if view == View::Cover {
             card = card.bg(rgb(0x1b2630));
+            #[cfg(target_os = "android")]
             let photo = self.photos.borrow_mut().get(&r.cover, false);
+            #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+            let photo = Some(self.desktop.art(r.id));
             if let Some(photo) = photo {
                 card = card.child(
                     img(photo)
@@ -371,6 +374,15 @@ impl Viewer {
         .left_0();
         tap(
             card.child(listener)
+                .when(cfg!(target_os = "windows") && f.target.is_none(), |card| {
+                    card.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |v, _, _, cx| {
+                            cx.stop_propagation();
+                            v.activate(Action::Follow(F::Hold(i)), cx);
+                        }),
+                    )
+                })
                 .when(f.target.is_none(), |c| c.child(menu))
                 .when(active.is_some(), |c| c.border_2().border_color(rgb(BLUE))),
             Action::Follow(F::Pick(i)),
@@ -451,6 +463,18 @@ impl Viewer {
                 Action::Follow(F::Refresh),
                 cx,
             ));
+        let narrow = w < 600.;
+        let mut filters_top = top + 60.;
+        let search_row = if narrow {
+            filters_top += 54.;
+            let actions = at(pad, top + 54., width, 48.)
+                .flex()
+                .items_center()
+                .gap(px(6.));
+            Some(std::mem::replace(&mut header, actions))
+        } else {
+            None
+        };
         if let Some(target) = f.target {
             header = header.child(button(
                 format!("第 {} 格 · 取消选人", target.slot + 1),
@@ -480,7 +504,7 @@ impl Viewer {
                     cx,
                 ))
         }
-        let mut filters = at(pad, top + 60., width, 48.)
+        let mut filters = at(pad, filters_top, width, 48.)
             .flex()
             .items_center()
             .gap(px(8.));
@@ -589,9 +613,21 @@ impl Viewer {
         ] {
             views = views.child(choice(title, F::View(v), v == c.view))
         }
-        filters = filters.child(views);
+        let mut info_top = filters_top + 48.;
+        let view_row = if narrow {
+            info_top += 48.;
+            Some(
+                at(pad, filters_top + 48., width, 48.)
+                    .flex()
+                    .items_center()
+                    .child(views),
+            )
+        } else {
+            filters = filters.child(views);
+            None
+        };
         let warning = f.unreadable || f.unsaved || !f.failed.is_empty();
-        let mut info = at(pad, top + 108., width, 44.)
+        let mut info = at(pad, info_top, width, 44.)
             .flex()
             .items_center()
             .gap(px(12.));
@@ -651,10 +687,12 @@ impl Viewer {
         let mut page = div()
             .size_full()
             .bg(rgb(t.bg))
+            .children(search_row)
             .child(header)
             .child(filters)
+            .children(view_row)
             .child(info);
-        let y = top + 154.;
+        let y = info_top + 46.;
         let height = (h - y - bottom - if f.multi { 65. } else { 0. }).max(80.);
         let ids = if f.target.is_some() {
             f.visible

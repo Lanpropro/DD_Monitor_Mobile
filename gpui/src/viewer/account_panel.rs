@@ -85,6 +85,9 @@ impl Viewer {
                 .child(text)
         };
         let mut body = div().w_full().flex().flex_col().gap(px(10.));
+        if cfg!(target_os = "windows") {
+            return body.child(note("Windows 离线预览 · 使用示例关注和画面。登录、读取 B 站关注和发言请在 Android 真机上测试。".into()));
+        }
         if user.web_trial {
             if user.current.is_empty() {
                 return body

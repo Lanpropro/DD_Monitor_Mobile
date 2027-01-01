@@ -336,7 +336,9 @@ impl Viewer {
                     return;
                 }
                 let Some(room) = room.filter(|r| r.id == requested || r.alias == requested) else {
-                    self.follows.message = if denied {
+                    self.follows.message = if cfg!(target_os = "windows") {
+                        "Windows 离线预览只提供 1001 至 1004 号示例房间"
+                    } else if denied {
                         "平台暂时限制访问，请稍后重试"
                     } else {
                         "无法获取房间资料，请检查房号和网络后重试"

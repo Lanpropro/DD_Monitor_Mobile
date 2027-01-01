@@ -1,0 +1,268 @@
+use super::*;
+use crate::{artwork::picture, video_bridge};
+use gpui_platform_windows::WindowsPlatform;
+use std::rc::Rc;
+mod input;
+
+pub(super) fn motion_enabled() -> bool {
+    true
+}
+
+pub fn run_preview() {
+    let root = std::env::current_exe()
+        .expect("preview executable")
+        .parent()
+        .unwrap()
+        .join("dd-preview-data");
+    video_bridge::seed(&root).expect("create isolated DD preview data");
+    let platform = WindowsPlatform::new(false).expect("Windows graphics");
+    Application::with_platform(Rc::new(platform)).run(move |cx| {
+        let viewport = presets(cx, "f6");
+        let bounds = Bounds::centered(None, viewport, cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let window = cx.open_window(
+            WindowOptions {
+                titlebar: Some(TitlebarOptions {
+                    title: Some(
+                        "DD Monitor  ·  Windows 离线预览     F6 平板横屏    F7 平板竖屏    F8 手机    Esc 返回".into(),
+                    ),
+                    ..Default::default()
+                }),
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(360.), px(360.))),
+                ..Default::default()
+            },
+            move |window, cx| {
+                cx.new(|cx| {
+                    let view = Viewer::new(Some(root), cx);
+                    window.focus(&view.desktop.focus, cx);
+                    cx.observe_window_activation(window, |v: &mut Viewer, w, cx| {
+                        if !w.is_window_active() && v.desktop.down.take().is_some() {
+                            v.cancel_gesture();
+                            v.wake(cx);
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    view
+                })
+            },
+        );
+        cx.spawn(async move |_| {
+            window.await.expect("open DD preview");
+        })
+        .detach();
+        cx.activate(true);
+    });
+}
+
+fn presets(cx: &App, key: &str) -> Size<Pixels> {
+    let available = cx
+        .primary_display()
+        .map(|s| s.visible_bounds().size)
+        .unwrap_or(size(px(1280.), px(800.)));
+    let (w, h) = match key {
+        "f7" => (720.0_f32, 1024.0_f32),
+        "f8" => (412., 892.),
+        _ => (1280., 800.),
+    };
+    let scale = ((f32::from(available.width) - 60.) / w)
+        .min((f32::from(available.height) - 90.) / h)
+        .min(1.);
+    size(
+        px((w * scale).round().max(360.)),
+        px((h * scale).round().max(360.)),
+    )
+}
+
+pub(super) struct PreviewWindow {
+    focus: FocusHandle,
+    pictures: [Arc<RenderImage>; 4],
+    down: Option<Point<Pixels>>,
+    message: Option<String>,
+    pub(super) prompt: Option<input::Prompt>,
+}
+
+impl PreviewWindow {
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            pictures: [
+                picture(include_bytes!("../../assets/coast.svg")),
+                picture(include_bytes!("../../assets/city.svg")),
+                picture(include_bytes!("../../assets/peaks.svg")),
+                picture(include_bytes!("../../assets/orbit.svg")),
+            ],
+            down: None,
+            message: None,
+            prompt: None,
+        }
+    }
+    pub(super) fn art(&self, id: usize) -> Arc<RenderImage> {
+        self.pictures[id.wrapping_sub(video_bridge::FIRST) % self.pictures.len()].clone()
+    }
+}
+
+impl Viewer {
+    pub(super) fn desktop_event(&mut self, data: &str, cx: &mut Context<Self>) -> bool {
+        if let Some(message) = data.strip_prefix("desktop:") {
+            self.desktop.message = Some(message.into());
+        } else if let Some(input) = data.strip_prefix("input:") {
+            self.desktop.prompt = input::Prompt::open(input);
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn sample_tile(&self, tile: Div, p: Preview, w: f32, h: f32, controls: bool) -> Div {
+        let zoom = self.wall.video_zoom(p);
+        tile.child(
+            img(self.desktop.art(p.live.unwrap()))
+                .absolute()
+                .left(px((1. - zoom) * w / 2.))
+                .top(px((1. - zoom) * h / 2.))
+                .w(px(w * zoom))
+                .h(px(h * zoom))
+                .object_fit(ObjectFit::Cover),
+        )
+        .when(!controls, |tile| {
+            tile.child(
+                label("离线示例", 11., WHITE)
+                    .absolute()
+                    .bottom(px(9.))
+                    .right(px(10.))
+                    .rounded(px(5.))
+                    .bg(rgba(0x14172095))
+                    .px(px(8.))
+                    .h(px(21.)),
+            )
+        })
+    }
+
+    pub(super) fn desktop_root(&self, root: Div, _window: &mut Window, cx: &Context<Self>) -> Div {
+        let start = cx.listener(|v: &mut Viewer, e: &MouseDownEvent, w, cx| {
+            if v.desktop.prompt.is_some() || e.button != MouseButton::Left {
+                return;
+            }
+            if v.desktop.message.take().is_some() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if v.accepts_mouse(e.position, w) {
+                v.desktop.down = Some(e.position);
+                v.mouse_finger(e.position, TouchPhase::Started, w, cx);
+            }
+        });
+        let moved = cx.listener(|v: &mut Viewer, e: &MouseMoveEvent, w, cx| {
+            if v.desktop.down.is_some() {
+                let phase = if e.pressed_button == Some(MouseButton::Left) {
+                    TouchPhase::Moved
+                } else {
+                    TouchPhase::Cancelled
+                };
+                v.mouse_finger(e.position, phase, w, cx);
+            }
+        });
+        let finish = cx.listener(|v: &mut Viewer, e: &MouseUpEvent, w, cx| {
+            if e.button == MouseButton::Left && v.desktop.down.is_some() {
+                v.mouse_finger(e.position, TouchPhase::Ended, w, cx);
+            }
+        });
+        root.track_focus(&self.desktop.focus)
+            .bg(rgb(0x24262a))
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, w, cx| {
+                if v.desktop.prompt.is_some() {
+                    return;
+                }
+                let key = e.keystroke.key.as_str();
+                if matches!(key, "f6" | "f7" | "f8") {
+                    v.cancel_gesture();
+                    v.desktop.down = None;
+                    w.resize(presets(cx, key));
+                    v.wake(cx);
+                    cx.notify()
+                }
+            }))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |e: &MouseDownEvent, phase, w, cx| {
+                            if phase.capture() {
+                                start(e, w, cx)
+                            }
+                        });
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
+                            if phase.capture() {
+                                moved(e, w, cx)
+                            }
+                        });
+                        window.on_mouse_event(move |e: &MouseUpEvent, phase, w, cx| {
+                            if phase.capture() {
+                                finish(e, w, cx)
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+    fn mouse_finger(
+        &mut self,
+        position: Point<Pixels>,
+        phase: TouchPhase,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(start_position) = self.desktop.down else {
+            return;
+        };
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.desktop.down = None
+        }
+        cx.stop_propagation();
+        self.finger(
+            &TouchDragEvent {
+                phase,
+                start_position,
+                position,
+            },
+            w,
+            cx,
+        )
+    }
+
+    pub(super) fn desktop_overlay(&self, root: Div, cx: &Context<Self>) -> Div {
+        if let Some(p) = self.desktop.prompt.as_ref() {
+            return root.child(self.prompt_overlay(p, cx));
+        }
+        root.when_some(self.desktop.message.clone(), |root, message| {
+            root.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(0x00000050))
+                    .child(
+                        surface()
+                            .px(px(18.))
+                            .py(px(14.))
+                            .child(label(message, 14., WHITE)),
+                    ),
+            )
+        })
+    }
+}

@@ -9,7 +9,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($WebTrial -and (-not $Pilot -or $Abi -ne 'x86_64')) { throw 'Web trial is an x86_64 pilot build only.' }
+if ($WebTrial -and -not $Pilot) { throw 'Web trial requires a non-debug pilot build.' }
 $sdk = $env:ANDROID_HOME
 if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
 if (-not $sdk) { throw 'Set ANDROID_HOME to the Android SDK directory.' }

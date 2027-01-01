@@ -10,6 +10,19 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 developer-tools = []
+windows-preview = ["dep:gpui_platform_windows", "dep:gpui", "dep:image", "dep:log", "dep:async-channel"]
+
+[[bin]]
+name = "dd-preview"
+path = "src/bin/preview.rs"
+required-features = ["windows-preview"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform_windows = { version = "=0.3.0", default-features = false, features = ["d3d11"], optional = true }
+gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"], optional = true }
+image = { version = "0.25", default-features = false, optional = true }
+async-channel = { version = "2", optional = true }
+log = { version = "0.4", optional = true }
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

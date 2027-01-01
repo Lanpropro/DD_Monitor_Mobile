@@ -6,11 +6,18 @@ use crate::{
     layout::{cells, Rect},
     model::{Action, Dock, Overlay, Page, Preview, Wall, DOCKS, QUALITY, TAB_HEIGHT},
 };
+#[cfg(target_os = "android")]
 use ::jni::{jni_sig, jni_str};
 use gpui::{prelude::*, *};
+#[cfg(target_os = "android")]
 use gpui_mobile::android::jni;
+#[cfg(all(target_os = "windows", feature = "windows-preview"))]
+pub(crate) mod desktop;
+#[cfg(all(target_os = "windows", feature = "windows-preview"))]
+use desktop::motion_enabled;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
+#[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: android_activity::AndroidApp) {
     android_logger::init_once(
@@ -32,6 +39,7 @@ fn android_main(app: android_activity::AndroidApp) {
 }
 
 // The Android platform layer does not populate GPUI's reduce_motion flag.
+#[cfg(target_os = "android")]
 fn motion_enabled() -> bool {
     jni::with_env(|env| {
         let result = env
@@ -77,6 +85,8 @@ const PAGES: [(Page, &str, &str); 3] = [
 ];
 
 struct Viewer {
+    #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+    desktop: desktop::PreviewWindow,
     wall: Wall,
     transfer: transfer_panel::Transfer,
     combos: crate::combinations::Editor,
@@ -138,6 +148,7 @@ impl Viewer {
                 wall.auto_hide = auto;
             }
         }
+        #[cfg(target_os = "android")]
         if let Some(win) = jni::platform().and_then(|p| p.primary_window()) {
             win.set_transparent(true);
         }
@@ -148,6 +159,10 @@ impl Viewer {
             while let Ok((id, generation, data)) = events.recv().await {
                 if this
                     .update(cx, |view, cx| {
+                        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                        if view.desktop_event(&data, cx) {
+                            return;
+                        }
                         if id == 0 && data == "back" {
                             view.activate(Action::Back, cx);
                         } else if id == 0 {
@@ -235,6 +250,8 @@ impl Viewer {
         })
         .detach();
         let mut view = Self {
+            #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+            desktop: desktop::PreviewWindow::new(cx),
             last_output: String::new(),
             in_picture: false,
             accounts: Default::default(),
@@ -626,6 +643,7 @@ impl Viewer {
 
     fn dock(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let bar = self.wall.dock == Dock::Bar;
+        let narrow = bar && width < 520.;
         let t = Theme::new(self.wall.profile.prefs.light);
         let w = if bar { width } else { 330. };
         let mut dock = at(
@@ -637,7 +655,13 @@ impl Viewer {
         .flex()
         .justify_center()
         .items_center()
-        .gap(px(if bar { 18. } else { 5. }))
+        .gap(px(if narrow {
+            4.
+        } else if bar {
+            18.
+        } else {
+            5.
+        }))
         .bg(if bar { rgb(t.rail) } else { rgba(0x181c23ed) })
         .when(bar, |e| e.pb(px(29.)).border_t_1())
         .when(!bar, |e| e.rounded(px(17.)).border_1())
@@ -656,7 +680,13 @@ impl Viewer {
                 WHITE
             };
             let item = div()
-                .w(px(if bar { 104. } else { 96. }))
+                .w(px(if narrow {
+                    (width - 114.) / 3.
+                } else if bar {
+                    104.
+                } else {
+                    96.
+                }))
                 .h(px(48.))
                 .flex()
                 .items_center()
@@ -687,32 +717,39 @@ impl Viewer {
                         .when(width >= 600., |node| {
                             node.child(follows::clipped(name, 15., t.text).min_w_0())
                         })
-                        .child(icon("down", 14., t.muted)),
+                        .when(!narrow, |e| e.child(icon("down", 14., t.muted))),
                     Action::Layouts,
                     cx,
                 ))
-                .child(
-                    at(width - 180., 8., 155., 44.)
-                        .when(
-                            width < 720. || self.diagnostics.active() && width < 1030.,
-                            |e| e.hidden(),
+                .when(
+                    width >= 720. && (!self.diagnostics.active() || width >= 1030.),
+                    |d| {
+                        d.child(
+                            at(width - 180., 8., 155., 44.)
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(10.))
+                                .child(div().size(px(7.)).rounded_full().bg(rgb(BLUE)))
+                                .child(label(
+                                    if used == 0 {
+                                        format!("{} 个空位", self.wall.capacity())
+                                    } else if self
+                                        .wall
+                                        .slots
+                                        .iter()
+                                        .flatten()
+                                        .any(|p| p.live.is_some())
+                                    {
+                                        format!("{used} / {} 路画面", self.wall.capacity())
+                                    } else {
+                                        format!("{used} 路画面   ·   待替换")
+                                    },
+                                    14.,
+                                    t.muted,
+                                )),
                         )
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .gap(px(10.))
-                        .child(div().size(px(7.)).rounded_full().bg(rgb(BLUE)))
-                        .child(label(
-                            if used == 0 {
-                                format!("{} 个空位", self.wall.capacity())
-                            } else if self.wall.slots.iter().flatten().any(|p| p.live.is_some()) {
-                                format!("{used} / {} 路画面", self.wall.capacity())
-                            } else {
-                                format!("{used} 路画面   ·   待替换")
-                            },
-                            14.,
-                            t.muted,
-                        )),
+                    },
                 );
         }
         if self.diagnostics.active() && self.wall.page == Page::Wall && width >= 700. {
@@ -888,6 +925,10 @@ impl Viewer {
                     ));
                 }
             } else if p.live.is_some() {
+                #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                {
+                    tile = self.sample_tile(tile, p, r.w * w - 6., r.h * h - 6., controls);
+                }
                 if self.diagnostics.active() {
                     let stats = self.diagnostics.label(i);
                     if self.diagnostics.bounds {
@@ -1221,20 +1262,24 @@ impl Viewer {
             Overlay::Combinations => return self.combo_dialog(width, height, cx),
             Overlay::Follow => return self.follow_panel(width, height, cx),
             Overlay::Layouts => {
-                let cw = ((width - 110.) / 4.).min(216.);
+                let compact = width < 610.;
+                let cols = if compact { 2 } else { 4 };
+                let gaps = (cols - 1) as f32 * 12.;
+                let cw = ((width - 74. - gaps) / cols as f32).min(216.);
                 let ch = ((height - 230.) / 3.).clamp(88., 138.);
                 let count = self.wall.layouts.len();
-                let bw = cw * 4. + 36.;
+                let bw = cw * cols as f32 + gaps;
+                let button_width = |normal| if compact { (bw - 12.) / 3. } else { normal };
                 let mut cards = div()
                     .w(px(bw))
-                    .h(px((ch + 12.) * count.div_ceil(4) as f32))
+                    .h(px((ch + 12.) * count.div_ceil(cols) as f32))
                     .relative();
                 for i in 0..count {
                     let title = self.wall.layouts.name(i).to_owned();
                     let selected = self.wall.preset == i;
                     let card = at(
-                        (i % 4) as f32 * (cw + 12.),
-                        (i / 4) as f32 * (ch + 12.),
+                        (i % cols) as f32 * (cw + 12.),
+                        (i / cols) as f32 * (ch + 12.),
                         cw,
                         ch,
                     )
@@ -1261,16 +1306,25 @@ impl Viewer {
                 }
                 let edit = tap(
                     surface()
-                        .w(px(214.))
+                        .w(px(button_width(214.)))
                         .h(px(48.))
                         .bg(rgb(t.card))
                         .gap(px(8.))
-                        .child(icon("layout", 18., t.accent))
-                        .child(label("编辑当前布局 / 新建", 15., t.text)),
+                        .when(!compact, |e| e.child(icon("layout", 18., t.accent)))
+                        .child(label(
+                            if compact {
+                                "编辑布局"
+                            } else {
+                                "编辑当前布局 / 新建"
+                            },
+                            15.,
+                            t.text,
+                        )),
                     Action::Grid(GridAction::Open),
                     cx,
                 );
                 let body = div()
+                    .w(px(bw))
                     .flex()
                     .flex_col()
                     .gap(px(6.))
@@ -1291,7 +1345,7 @@ impl Viewer {
                             .child(edit)
                             .child(tap(
                                 surface()
-                                    .w(px(136.))
+                                    .w(px(button_width(136.)))
                                     .h(px(48.))
                                     .bg(rgb(t.card))
                                     .child(label("直播间组合", 15., t.text)),
@@ -1300,14 +1354,22 @@ impl Viewer {
                             ))
                             .child(tap(
                                 surface()
-                                    .w(px(156.))
+                                    .w(px(button_width(156.)))
                                     .h(px(48.))
                                     .bg(rgb(t.card))
                                     .child(label(
                                         if self.wall.layouts.locked(self.wall.preset) {
-                                            "解锁分隔比例"
+                                            if compact {
+                                                "解锁"
+                                            } else {
+                                                "解锁分隔比例"
+                                            }
                                         } else {
-                                            "锁定分隔比例"
+                                            if compact {
+                                                "锁定"
+                                            } else {
+                                                "锁定分隔比例"
+                                            }
                                         },
                                         15.,
                                         t.text,
@@ -1370,7 +1432,9 @@ impl Viewer {
                     self.confirm_change(Action::Layout(preset), cx),
                 )
             }
-            #[cfg(feature = "developer-tools")]
+            #[cfg(test)]
+            Overlay::Place(_) | Overlay::Replace { .. } => unreachable!("model-only test overlay"),
+            #[cfg(any(test, feature = "developer-tools"))]
             Overlay::ConfirmTrial(test) => {
                 let count = self.wall.slots.iter().flatten().count();
                 let action = if test == 0 {
@@ -1501,15 +1565,21 @@ impl Render for Viewer {
             self.page(w, h, cx).into_any_element()
         };
         let events = self.gesture_events(cx);
-        div()
-            .relative()
+        let root = div();
+        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+        let root = self.desktop_root(root, window, cx);
+        root.relative()
             .size_full()
             .overflow_hidden()
             .when(
                 self.wall.page != Page::Wall && !self.wall.drawer_open(),
                 |e| e.bg(rgb(Theme::new(self.wall.profile.prefs.light).bg)),
             )
-            .font_family("Noto Sans CJK SC")
+            .font_family(if cfg!(target_os = "windows") {
+                "Microsoft YaHei UI"
+            } else {
+                "Noto Sans CJK SC"
+            })
             .text_color(rgb(WHITE))
             // GPUI Mobile skips empty scenes. Keep a quad in the existing 3 dp gutter
             // so the last loading mask and auto-hidden controls are actually cleared.
@@ -1517,7 +1587,13 @@ impl Render for Viewer {
                 root.child(at(0., 0., 1., 1.).bg(rgb(0x101114)))
             })
             .child(body)
-            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _window, cx| {
+                #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                if v.desktop.prompt.is_some() {
+                    v.prompt_key(e, _window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if e.keystroke.key == "escape"
                     && (v.wall.page != Page::Wall || v.wall.overlay.is_some() || v.wall.fullscreen)
                 {
@@ -1624,6 +1700,11 @@ impl Render for Viewer {
             })
             .when_some(self.wall.overlay, |root, overlay| {
                 root.child(self.dialog(overlay, w, h, cx))
+            })
+            .map(|root| {
+                #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                let root = self.desktop_overlay(root, cx);
+                root
             })
     }
 }

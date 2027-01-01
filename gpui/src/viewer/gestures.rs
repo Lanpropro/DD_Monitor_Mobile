@@ -169,6 +169,11 @@ impl Viewer {
             .position(|r| nx >= r.x && nx < r.x + r.w && ny >= r.y && ny < r.y + r.h)
     }
 
+    #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+    pub(super) fn accepts_mouse(&self, p: Position, window: &Window) -> bool {
+        self.target_at(p, window).is_some()
+    }
+
     fn target_at(&self, p: Position, window: &Window) -> Option<Target> {
         let i = self.slot_at(p, window)?;
         if self.visible && Some(i) == self.wall.selected {
@@ -365,7 +370,12 @@ impl Viewer {
 
     // Claim only wall contacts. This prevents GPUI from also synthesizing a tap or
     // momentum scroll on release, including the remaining finger after a pinch.
-    fn finger(&mut self, e: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn finger(
+        &mut self,
+        e: &TouchDragEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (w, h) = size(window);
         let (x, y) = xy(e.position);
         if self.chat_finger([w, h], [x, y], e.phase, cx) {

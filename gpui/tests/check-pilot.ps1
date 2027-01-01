@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Apk,
     [Parameter(Mandatory)][ValidateSet('x86_64','arm64-v8a')][string]$Abi,
+    [switch]$WebTrial,
     [string]$Previous
 )
 
@@ -14,10 +15,14 @@ $project = Split-Path $PSScriptRoot -Parent
 [xml]$manifest = Get-Content -LiteralPath "$project\AndroidManifest.xml" -Raw
 $code = $manifest.manifest.versionCode
 $version = $manifest.manifest.versionName
-$id = 'io.github.lanpropro.ddmonitor.gpui'
+$namespace = 'io.github.lanpropro.ddmonitor.gpui'
+$id = if ($WebTrial) { "$namespace.webtrial" } else { $namespace }
 if (-not (Select-String -LiteralPath "$project\Cargo.toml" -SimpleMatch ('version = "' + $version + '"') -Quiet)) {
     throw 'Rust and Android versions differ.'
 }
+
+$label = if ($WebTrial) { 'DD ' + [char]0x7f51 + [char]0x9875 + [char]0x5b9e + [char]0x9a8c } else { 'DD Monitor' }
+if ($WebTrial) { $version += '-web' }
 
 function Get-PilotSigner([string]$File) {
     $line = @(& "$tools\apksigner.bat" verify --print-certs $File | Select-String '^Signer #\d+ certificate SHA-256 digest: ')
@@ -29,10 +34,10 @@ $info = & "$tools\aapt.exe" dump badging $Apk
 if ($LASTEXITCODE) { throw 'Unable to read APK metadata.' }
 $header = $info[0]
 if (-not $header.StartsWith("package: name='$id' versionCode='$code' versionName='$version' ") -or
-    $info -notcontains "application-label:'DD Monitor'" -or
+    $info -notcontains "application-label:'$label'" -or
     $info -notcontains "sdkVersion:'26'" -or $info -notcontains "targetSdkVersion:'36'" -or
     $info -notcontains "native-code: '$Abi'" -or $info -contains 'application-debuggable' -or
-    -not ($info -like "launchable-activity: name='$id.TabletActivity'*")) {
+    -not ($info -like "launchable-activity: name='$namespace.TabletActivity'*")) {
     throw 'Unexpected pilot identity, SDK, ABI, entry point or debugging flag.'
 }
 # The merged Media3 manifest also requests WAKE_LOCK.

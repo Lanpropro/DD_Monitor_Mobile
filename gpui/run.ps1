@@ -1,6 +1,6 @@
 param([switch]$Arm64, [string]$Serial, [switch]$Pilot, [switch]$WebTrial)
 $ErrorActionPreference = 'Stop'
-if ($WebTrial -and (-not $Pilot -or $Arm64)) { throw 'Web trial requires -Pilot and the x86_64 emulator target.' }
+if ($WebTrial -and -not $Pilot) { throw 'Web trial requires -Pilot.' }
 if (-not $env:ANDROID_HOME) { throw 'Set ANDROID_HOME to the Android SDK directory.' }
 if (-not $env:JAVA_HOME) { throw 'Set JAVA_HOME to the JDK directory.' }
 if (-not $env:ANDROID_NDK_HOME) {

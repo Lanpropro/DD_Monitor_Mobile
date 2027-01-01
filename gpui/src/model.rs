@@ -6,7 +6,11 @@ use crate::{
     rotation::Rotation,
 };
 
-#[cfg(any(test, feature = "developer-tools"))]
+#[cfg(any(
+    test,
+    feature = "developer-tools",
+    all(target_os = "windows", feature = "windows-preview")
+))]
 pub const ROOMS: [(&str, &str); 4] = [
     ("海岸放映室", "日落时分 · 灯塔与潮汐"),
     ("夜行电台", "霓虹都市 · 深夜漫游"),

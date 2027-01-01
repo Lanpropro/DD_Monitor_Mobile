@@ -18,7 +18,13 @@ impl Viewer {
             } else {
                 96.
             };
-        let side = (w * 0.25).clamp(212., 360.);
+        let compact = w < 640.;
+        let inset = if compact { 10. } else { 24. };
+        let side = if compact {
+            58.
+        } else {
+            (w * 0.25).clamp(212., 360.)
+        };
         let width = w - side;
         let mut menu = div().flex().flex_col().w_full();
         for &(key, title, glyph) in MENU {
@@ -29,13 +35,15 @@ impl Viewer {
                 Section::Accounts => Some("更多服务"),
                 _ => None,
             } {
-                menu = menu.child(
-                    label(name, 12., t.muted)
-                        .h(px(27.))
-                        .pl(px(20.))
-                        .justify_start()
-                        .flex_shrink_0(),
-                );
+                menu = menu.when(!compact, |e| {
+                    e.child(
+                        label(name, 12., t.muted)
+                            .h(px(27.))
+                            .pl(px(20.))
+                            .justify_start()
+                            .flex_shrink_0(),
+                    )
+                });
             }
             let active = key == p.section;
             let item = t
@@ -57,81 +65,88 @@ impl Viewer {
                         t.accent
                     },
                 ))
-                .child(
-                    label(title, 15., t.text).when(active, |e| e.font_weight(FontWeight::SEMIBOLD)),
-                );
+                .when(compact, |e| e.px_0().justify_center())
+                .when(!compact, |e| {
+                    e.child(
+                        label(title, 15., t.text)
+                            .when(active, |e| e.font_weight(FontWeight::SEMIBOLD)),
+                    )
+                });
             menu = menu.child(tap(item, Action::Profile(Open(key)), cx));
         }
+        let menu_top = if compact { 0. } else { 114. };
         let sidebar = at(0., top, side, height)
             .bg(rgb(t.rail))
             .border_r_1()
             .border_color(rgb(t.line))
-            .child(tap(
-                at(0., 0., side, 78.)
-                    .flex()
-                    .items_center()
-                    .px(px(20.))
-                    .gap(px(14.))
-                    .child(
-                        div()
-                            .size(px(48.))
-                            .rounded_full()
-                            .bg(rgb(t.selected))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("person", 26., t.accent)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .gap(px(4.))
-                            .child(
-                                super::follows::clipped(
-                                    if self.accounts.user.display.is_empty() {
-                                        "游客".into()
-                                    } else {
-                                        self.accounts.user.display.clone()
-                                    },
-                                    18.,
-                                    t.text,
+            .when(!compact, |e| {
+                e.child(tap(
+                    at(0., 0., side, 78.)
+                        .flex()
+                        .items_center()
+                        .px(px(20.))
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .size(px(48.))
+                                .rounded_full()
+                                .bg(rgb(t.selected))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("person", 26., t.accent)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .gap(px(4.))
+                                .child(
+                                    super::follows::clipped(
+                                        if self.accounts.user.display.is_empty() {
+                                            "游客".into()
+                                        } else {
+                                            self.accounts.user.display.clone()
+                                        },
+                                        18.,
+                                        t.text,
+                                    )
+                                    .max_w(px(side - 100.))
+                                    .font_weight(FontWeight::SEMIBOLD),
                                 )
-                                .max_w(px(side - 100.))
-                                .font_weight(FontWeight::SEMIBOLD),
-                            )
-                            .child(label(
-                                if self.accounts.user.current.is_empty() {
-                                    "本地观看 · 管理账号"
-                                } else {
-                                    "B 站 · 管理账号"
-                                },
-                                13.,
-                                t.muted,
-                            )),
-                    ),
-                Action::Profile(Open(Section::Accounts)),
-                cx,
-            ))
+                                .child(label(
+                                    if self.accounts.user.current.is_empty() {
+                                        "本地观看 · 管理账号"
+                                    } else {
+                                        "B 站 · 管理账号"
+                                    },
+                                    13.,
+                                    t.muted,
+                                )),
+                        ),
+                    Action::Profile(Open(Section::Accounts)),
+                    cx,
+                ))
+                .child(
+                    at(0., 78., side, 36.)
+                        .flex()
+                        .items_center()
+                        .justify_around()
+                        .child(label(
+                            format!("{} 本地关注", self.follows.data.entries.len()),
+                            13.,
+                            t.muted,
+                        ))
+                        .child(label(
+                            format!("{} 组合", self.follows.data.sets.entries.len()),
+                            13.,
+                            t.muted,
+                        )),
+                )
+            })
             .child(
-                at(0., 78., side, 36.)
-                    .flex()
-                    .items_center()
-                    .justify_around()
-                    .child(label(
-                        format!("{} 本地关注", self.follows.data.entries.len()),
-                        13.,
-                        t.muted,
-                    ))
-                    .child(label(
-                        format!("{} 组合", self.follows.data.sets.entries.len()),
-                        13.,
-                        t.muted,
-                    )),
-            )
-            .child(
-                at(0., 114., side, height - 114.)
+                at(0., menu_top, side, height - menu_top)
                     .id("mine-menu")
                     .overflow_y_scroll()
                     .child(menu),
@@ -154,6 +169,10 @@ impl Viewer {
             .flex()
             .items_center()
             .justify_center()
+            .when(
+                compact && p.section == Section::Home && p.draft.is_none(),
+                |e| e.justify_start().pl(px(14.)),
+            )
             .border_b_1()
             .border_color(rgb(t.line))
             .child(label(title, 20., t.text).font_weight(FontWeight::SEMIBOLD));
@@ -218,7 +237,7 @@ impl Viewer {
                     .child(actions),
             );
         }
-        let body = self.mine_body(width - 48., t, cx);
+        let body = self.mine_body(width - 2. * inset, t, cx);
         let id = SharedString::from(format!(
             "mine-{:?}-{:?}-{}-{:?}",
             p.section,
@@ -226,7 +245,7 @@ impl Viewer {
             p.draft.is_some(),
             self.transfer.scroll_key()
         ));
-        let body = at(side + 24., top + 64., width - 48., height - 64.)
+        let body = at(side + inset, top + 64., width - 2. * inset, height - 64.)
             .id(id)
             .overflow_y_scroll()
             .child(body);
@@ -247,7 +266,10 @@ impl Viewer {
     ) -> Div {
         use super::follows::{clipped, elapsed};
         let r = &visit.room;
+        #[cfg(target_os = "android")]
         let image = self.photos.borrow_mut().get(&r.cover, false);
+        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+        let image = Some(self.desktop.art(r.id));
         let preview = div()
             .w(px(cw))
             .h(px(cw * 9. / 16.))

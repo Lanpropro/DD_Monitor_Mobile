@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application' version '9.1.0'
 }
 
-// Opt-in simulator experiment. Never replace an existing preview or share its user data.
+// Opt-in Android experiment. Never replace an existing preview or share its user data.
 def webTrial = providers.gradleProperty('webTrial').orNull == 'true'
 def output = file(providers.gradleProperty('outputDir').get())
 layout.buildDirectory.set(new File(output, 'build'))

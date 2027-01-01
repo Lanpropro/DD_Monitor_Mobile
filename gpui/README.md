@@ -2,11 +2,39 @@
 
 从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。初次启动默认空白四分墙，之后恢复上次保存的房间和声音，并自动尝试播放。
 
+## Windows 原生离线预览
+
+在有 Rust MSVC、Visual Studio C++ 构建工具和 Windows SDK 的 Windows 电脑上执行 `run.cmd --gpui-preview`。首次构建需要下载依赖，之后可以直接打开 `CARGO_TARGET_DIR\debug\dd-preview.exe`。修改代码后关闭旧窗口再运行入口。启动与使用预览都不需要 Android SDK、模拟器或手机。
+
+- F6 平板横屏，F7 平板竖屏，F8 手机宽度。窗口会按可用桌面等比缩小，可拖拽边缘调整。按 Esc 返回。底栏收起后单击画面唤回。
+- 初次运行有四个离线示例房间（1001 至 1004），其中两个已上墙。在关注页搜索「海岸」，用 Enter 确认，点卡片选位。在墙上用鼠标左键长按拖换或拖动分隔线。布局、关注、设置保存在可执行文件旁的 `dd-preview-data`，与安卓数据独立。
+- 预览共用 GPUI 的墙、关注和个人中心。封面与播放状态来自本地样例，音量和画质只演示交互。实际解码、声音、多指手势、账号、弹幕与系统行为须在 Android 验证。窄窗口只用于检查界面。
+
+## USB 真机投屏与安装
+
+Windows 需配置 `ANDROID_HOME` 和官方 [scrcpy](https://github.com/Genymobile/scrcpy/releases)（已检查 v5.2），可将 `SCRCPY_EXE` 指向其可执行文件。用数据线连接已获机主同意的 Android 设备，解锁并在设备上允许本机 USB 调试。多台设备需加 `-Serial 序列号`。默认只投屏，限制长边 1280、30 fps、4 Mbps，声音留在设备上，关闭自动剪贴板同步。
+
+```powershell
+.\run.cmd --gpui-mirror
+```
+
+需要安装时，另配置 JDK 的 `JAVA_HOME`、Android Build Tools 36.0.0 和来自可信签名证书的 64 位十六进制 SHA-256 摘要 `DDMONITOR_PILOT_CERT_SHA256`。仅接受签名匹配的 ARM64 非调试普通试用包或网页实验包。对指定包执行保留数据的安装或更新，成功后打开应用并投屏。未选择安装时不会启动应用。以下构建使用本地内部签名配置，已有 APK 可直接用其路径执行最后一步。
+
+```powershell
+.\run.cmd --gpui-web-arm64
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'gpui\target' }
+$apk = Join-Path $target 'apk\web-trial\arm64-v8a\ddmonitor-gpui.apk'
+.\gpui\tests\check-pilot.ps1 -Apk $apk -Abi arm64-v8a -WebTrial
+.\run.cmd --gpui-mirror -InstallApk "$apk"
+```
+
+投屏能看到设备上的其他内容，建议使用专用测试用户并关闭通知预览。受保护的网页登录窗口可能在电脑上显示黑屏，请本人直接在设备上操作。归还前退出实验账号、卸载本次新装的实验包，撤销本机 USB 调试授权并恢复设备设置。
+
 ## 独立实验 · B 站站内网页登录
 
-仅在 x86_64 平板模拟器验证。使用独立包 `io.github.lanpropro.ddmonitor.gpui.webtrial`，桌面图标为「DD 网页实验」。普通版沿用原来的外跳和已有账号逻辑。实验不代表取得开放平台授权，真实登录、导入与发言需本人验收。参见[账号操作](../docs/features/accounts.md)和[验收矩阵](../docs/testing/acceptance.md)。
+提供 x86_64 模拟器和 ARM64 真机两种构建。此前只在 x86_64 模拟器验证登录入口，ARM64 设备验收待进行。使用独立包 `io.github.lanpropro.ddmonitor.gpui.webtrial`，桌面图标为「DD 网页实验」。普通版沿用原来的外跳和已有账号逻辑。实验不代表取得开放平台授权，真实登录、导入与发言需本人验收。参见[账号操作](../docs/features/accounts.md)和[验收矩阵](../docs/testing/acceptance.md)。
 
-在仓库根目录配置下文的 Android、Rust 和 AVD 环境，沿用已有的内部签名文件。先构建，再明确选择实验包启动。
+使用模拟器时，在仓库根目录配置下文的 Android、Rust 和 AVD 环境，沿用已有的内部签名文件。先构建，再明确选择实验包启动。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File gpui\run.ps1 -Pilot -WebTrial
