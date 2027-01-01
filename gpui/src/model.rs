@@ -90,7 +90,8 @@ pub enum Action {
     Grid(GridAction),
     Orientation,
     Grace,
-    Lock,
+    LayoutGroup(bool),
+    SnapLayout(crate::grid::Snap),
     Parked,
     Compact,
     Forget(usize),
@@ -182,6 +183,7 @@ pub struct Wall {
     pub dock: Dock,
     pub overlay: Option<Overlay>,
     pub preset: usize,
+    pub custom_tab: bool,
     pub layouts: Layouts,
     pub rotation: Rotation,
     pub audio: Audio,
@@ -204,6 +206,7 @@ impl Default for Wall {
             overlay: None,
             dock: Dock::Bar,
             preset: 10,
+            custom_tab: false,
             layouts: Default::default(),
             rotation: Default::default(),
             audio: Default::default(),
@@ -224,6 +227,22 @@ impl Wall {
     pub fn capacity(&self) -> usize {
         self.rectangles(self.preset).len()
     }
+    pub(crate) fn place_on_grid(&mut self, slot: usize, cells: [usize; 4]) -> bool {
+        if self.rotation.pending() > 0 || self.slots.get(slot).is_none_or(Option::is_none) {
+            return false;
+        }
+        let occupied = self.slots.map(|p| p.is_some());
+        let Some(swaps) = self.layouts.place_snap(self.preset, slot, cells, occupied) else {
+            return false;
+        };
+        for (a, b) in swaps {
+            self.rotation.touched(a);
+            self.rotation.touched(b);
+            self.exchange(a, b);
+        }
+        true
+    }
+
     pub fn content_height(&self, h: f32, visible: bool) -> f32 {
         if visible && self.dock == Dock::Bar && !self.fullscreen {
             h - BAR_HEIGHT
@@ -306,14 +325,22 @@ impl Wall {
                 if a != GridAction::Open && self.layouts.draft.is_none() {
                     return;
                 }
-                self.overlay = Some(if self.layouts.edit(self.preset, a).is_some() {
+                self.overlay = Some(if let Some(id) = self.layouts.edit(self.preset, a) {
+                    self.custom_tab = !self.is_ordinary(id);
                     Overlay::Layouts
                 } else {
                     Overlay::Editor
                 });
             }
             Action::Orientation => self.rotation.locked = !self.rotation.locked,
-            Action::Lock => self.layouts.toggle_lock(self.preset),
+            Action::LayoutGroup(custom) => {
+                self.custom_tab = custom;
+                self.overlay = Some(Overlay::Layouts);
+            }
+            Action::SnapLayout(kind) => {
+                let preset = self.layouts.ensure_snap(kind);
+                self.act(Action::Layout(preset));
+            }
             Action::Grace => self.rotation.change_grace(),
             Action::Parked => self.overlay = Some(Overlay::Parked),
             Action::Compact => {
@@ -401,7 +428,7 @@ impl Wall {
             Action::Style(dock) => {
                 self.dock = dock;
             }
-            Action::Layouts => self.overlay = Some(Overlay::Layouts),
+            Action::Layouts => self.act(Action::LayoutGroup(!self.is_ordinary(self.preset))),
             Action::Layout(preset) => {
                 let n = self.rectangles(preset).len();
                 if self.slots[n..].iter().any(Option::is_some)
@@ -505,6 +532,32 @@ mod tests {
         assert!(w.slots.iter().all(Option::is_none));
         w.act(Layout(3));
         assert_eq!(w.preset, 3);
+    }
+
+    #[test]
+    fn changing_snap_grids_waits_before_discarding_rooms_and_reopens_the_custom_tab() {
+        use crate::grid::Snap;
+        let mut w = Wall::default();
+        w.act(Trial(2));
+        w.act(SnapLayout(Snap::Sixteen));
+        w.swap(1, 15);
+        let last = w.slots[15].unwrap();
+        w.act(Layouts);
+        assert!(w.custom_tab);
+        w.act(SnapLayout(Snap::Nine));
+        let nine = w.layouts.find_snap(Snap::Nine).unwrap();
+        assert_eq!(w.overlay, Some(Overlay::Shrink(nine)));
+        w.act(Back);
+        assert_eq!(w.capacity(), 16);
+        assert_eq!(w.slots[15].unwrap().live, last.live);
+        w.act(SnapLayout(Snap::Nine));
+        w.act(Layout(nine));
+        assert_eq!(w.capacity(), 9);
+        assert!(w.slots[15].is_none());
+        assert!(w.slots[0].is_some());
+        w.act(LayoutGroup(false));
+        assert!(!w.custom_tab);
+        assert_eq!(w.preset, nine);
     }
 
     #[test]

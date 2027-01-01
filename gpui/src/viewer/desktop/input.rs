@@ -74,30 +74,58 @@ impl Prompt {
 
 impl Viewer {
     pub(in crate::viewer) fn search_active(&self) -> bool {
-        self.desktop.prompt.as_ref().is_some_and(|p| p.inline)
+        self.desktop
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.inline && p.token.is_none())
+    }
+
+    pub(in crate::viewer) fn start_combo_name(&mut self) {
+        self.start_inline(self.combos.name.clone(), Some(combo_panel::INPUT), 24);
+    }
+
+    pub(in crate::viewer) fn stop_combo_name(&mut self) {
+        if self
+            .desktop
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.inline && p.token == Some(combo_panel::INPUT))
+        {
+            self.desktop.prompt = None;
+        }
     }
 
     pub(in crate::viewer) fn start_search(&mut self) {
+        self.start_inline(self.follows.query.clone(), None, 80);
+    }
+
+    fn start_inline(&mut self, value: String, token: Option<usize>, limit: usize) {
         if self.desktop.prompt.is_some() {
             return;
         }
-        let value = self.follows.query.clone();
         let end = value.encode_utf16().count();
         self.desktop.prompt = Some(Prompt {
             inline: true,
-            token: None,
+            token,
             title: String::new(),
             hint: String::new(),
             value,
-            limit: 80,
-            selected: end..end,
+            limit,
+            selected: if token.is_some() { 0..end } else { end..end },
             marked: None,
         });
     }
 
-    fn sync_search(&mut self) {
-        if let Some(p) = &self.desktop.prompt {
-            if p.inline && p.marked.is_none() && self.follows.query != p.value {
+    fn sync_inline(&mut self) {
+        if let Some(p) = self
+            .desktop
+            .prompt
+            .as_ref()
+            .filter(|p| p.inline && p.marked.is_none())
+        {
+            if p.token == Some(combo_panel::INPUT) {
+                self.combos.set_name(&p.value);
+            } else if self.follows.query != p.value {
                 self.follows.query.clone_from(&p.value);
                 self.refilter();
             }
@@ -105,7 +133,22 @@ impl Viewer {
     }
 
     pub(in crate::viewer) fn search_field(&self, field: Div, t: Theme, cx: &Context<Self>) -> Div {
-        let Some(p) = self.desktop.prompt.as_ref().filter(|p| p.inline) else {
+        self.inline_field(field, None, t, cx)
+    }
+
+    pub(in crate::viewer) fn inline_field(
+        &self,
+        field: Div,
+        token: Option<usize>,
+        t: Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let Some(p) = self
+            .desktop
+            .prompt
+            .as_ref()
+            .filter(|p| p.inline && p.token == token)
+        else {
             return field;
         };
         let focus = self.desktop.focus.clone();
@@ -132,7 +175,7 @@ impl Viewer {
                 .size_full(),
             )
             .on_mouse_down_out(cx.listener(|v, _, _, cx| {
-                if v.search_active() {
+                if v.desktop.prompt.as_ref().is_some_and(|p| p.inline) {
                     v.finish_prompt(true, cx)
                 }
             }))
@@ -176,7 +219,19 @@ impl Viewer {
         }
         match k {
             "escape" | "enter" => {
+                let combo = input.inline && input.token == Some(combo_panel::INPUT);
                 self.finish_prompt(k == "enter", cx);
+                if combo {
+                    use crate::combinations::Edit;
+                    self.edit_combo(
+                        if k == "enter" {
+                            Edit::Save
+                        } else {
+                            Edit::Cancel
+                        },
+                        cx,
+                    );
+                }
                 return;
             }
             "a" if e.keystroke.modifiers.control => input.selected = 0..input.len(),
@@ -216,7 +271,7 @@ impl Viewer {
             }
             _ => return,
         }
-        self.sync_search();
+        self.sync_inline();
         w.notify_text_input_changed(&self.desktop.focus);
         cx.notify();
     }
@@ -351,7 +406,7 @@ impl EntityInputHandler for Viewer {
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &mut self.desktop.prompt {
             input.marked = None;
-            self.sync_search();
+            self.sync_inline();
             cx.notify()
         }
     }
@@ -364,7 +419,7 @@ impl EntityInputHandler for Viewer {
     ) {
         if let Some(input) = &mut self.desktop.prompt {
             input.replace(r, s);
-            self.sync_search();
+            self.sync_inline();
             w.notify_text_input_changed(&self.desktop.focus);
             cx.notify();
         }

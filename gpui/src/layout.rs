@@ -23,6 +23,55 @@ pub struct Rect {
     pub h: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Snap {
+    Nine,
+    Sixteen,
+    Aspect,
+}
+
+impl Snap {
+    pub const ALL: [Self; 3] = [Self::Nine, Self::Sixteen, Self::Aspect];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Nine => "自定义九格",
+            Self::Sixteen => "自定义十六格",
+            Self::Aspect => "等比十六格",
+        }
+    }
+
+    pub fn size(self) -> usize {
+        if self == Self::Nine {
+            3
+        } else {
+            4
+        }
+    }
+
+    // As on the desktop, centre the grid when no separate chat track can stretch.
+    // The renderer insets both sides of each video by 3 logical pixels.
+    pub fn board(self, width: f32, height: f32) -> Rect {
+        let gaps = 6. * self.size() as f32;
+        if self != Self::Aspect || width <= gaps || height <= gaps {
+            return Rect {
+                x: 0.,
+                y: 0.,
+                w: 1.,
+                h: 1.,
+            };
+        }
+        let w = ((height - gaps) * 16. / 9. + gaps).min(width) / width;
+        let h = ((width - gaps) * 9. / 16. + gaps).min(height) / height;
+        Rect {
+            x: (1. - w) / 2.,
+            y: (1. - h) / 2.,
+            w,
+            h,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Span {
     x: usize,
@@ -58,6 +107,8 @@ impl Span {
 // Boundaries are stored in grid units. Spans use exclusive end indices.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Grid {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) snap: Option<Snap>,
     x: Vec<f32>,
     y: Vec<f32>,
     tiles: Vec<Span>,
@@ -96,11 +147,27 @@ fn axis(count: usize) -> Vec<f32> {
 impl Grid {
     pub fn square(size: usize) -> Self {
         Self {
+            snap: None,
             x: axis(size),
             y: axis(size),
             tiles: (0..size * size)
                 .map(|i| Span::cell(i % size, i / size))
                 .collect(),
+        }
+    }
+
+    pub(crate) fn portrait_stack(rows: usize, top: f32) -> Self {
+        let mut y = axis(rows);
+        for (i, boundary) in y.iter_mut().enumerate().take(rows).skip(1) {
+            *boundary = (top + (1. - top) * (i - 1) as f32 / (rows - 1) as f32) * rows as f32;
+        }
+        let mut tiles = vec![Span::cell(0, 0).union(Span::cell(1, 0))];
+        tiles.extend((2..2 * rows).map(|i| Span::cell(i % 2, i / 2)));
+        Self {
+            snap: None,
+            x: axis(2),
+            y,
+            tiles,
         }
     }
 
@@ -118,6 +185,7 @@ impl Grid {
             }
         }
         Self {
+            snap: None,
             x: axis(rows[0].len()),
             y: axis(rows.len()),
             tiles: tiles.into_iter().map(Option::unwrap).collect(),
@@ -134,12 +202,18 @@ impl Grid {
                 return false;
             }
         }
+        if let Some(kind) = self.snap {
+            if self.x != axis(kind.size()) || self.y != self.x {
+                return false;
+            }
+        }
         let mut area = 0;
         for (i, r) in self.tiles.iter().enumerate() {
             if r.x >= r.end_x
                 || r.y >= r.end_y
                 || r.end_x >= self.x.len()
                 || r.end_y >= self.y.len()
+                || self.snap == Some(Snap::Aspect) && r.end_x - r.x != r.end_y - r.y
                 || self.tiles[..i].iter().any(|s| s.intersects(*r))
             {
                 return false;
@@ -150,7 +224,9 @@ impl Grid {
     }
 
     pub fn same_shape(&self, other: &Self) -> bool {
-        self.tiles == other.tiles && self.dimensions() == other.dimensions()
+        self.snap == other.snap
+            && self.tiles == other.tiles
+            && self.dimensions() == other.dimensions()
     }
 
     pub fn dimensions(&self) -> (usize, usize) {
@@ -170,6 +246,92 @@ impl Grid {
             .collect()
     }
 
+    pub fn cells_in(&self, width: f32, height: f32) -> Vec<Rect> {
+        let mut cells = self.cells();
+        if self.snap == Some(Snap::Aspect) && width > 24. && height > 24. {
+            let board = Snap::Aspect.board(width, height);
+            for r in &mut cells {
+                r.w *= board.w;
+                // A spanning video consumes its inner gutters. Centre the extra space.
+                let h = ((r.w * width - 6.) * 9. / 16. + 6.) / height;
+                r.x = board.x + r.x * board.w;
+                r.y = board.y + r.y * board.h + (r.h * board.h - h) / 2.;
+                r.h = h;
+            }
+        }
+        cells
+    }
+
+    pub fn footprint(&self, slot: usize) -> Option<[usize; 4]> {
+        let r = self.tiles.get(slot)?;
+        Some([r.x, r.y, r.end_x - r.x, r.end_y - r.y])
+    }
+
+    // Like desktop snap_grid.place, only vacant cells may be covered. A mobile
+    // wall has dense slot indices, so return the tail swaps to the player owner.
+    pub fn place_snap(
+        &mut self,
+        slot: usize,
+        [x, y, w, h]: [usize; 4],
+        occupied: [bool; 16],
+    ) -> Option<Vec<(usize, usize)>> {
+        let kind = self.snap?;
+        let size = kind.size();
+        let target = Span {
+            x,
+            y,
+            end_x: x.checked_add(w)?,
+            end_y: y.checked_add(h)?,
+        };
+        if w == 0
+            || h == 0
+            || target.end_x > size
+            || target.end_y > size
+            || kind == Snap::Aspect && w != h
+            || slot >= self.tiles.len()
+            || occupied[self.tiles.len()..].contains(&true)
+        {
+            return None;
+        }
+        let mut cells = Vec::with_capacity(size * size);
+        for (i, &span) in self.tiles.iter().enumerate() {
+            if i == slot {
+                cells.push(Some(target));
+            } else if !target.intersects(span) {
+                cells.push(Some(span));
+            } else if occupied[i] {
+                return None;
+            } else {
+                cells.push(None);
+            }
+        }
+        // Previously covered units reappear as independent empty positions.
+        for i in 0..size * size {
+            let cell = Span::cell(i % size, i / size);
+            if !cells.iter().flatten().any(|r| r.intersects(cell)) {
+                if let Some(hole) = cells.iter_mut().find(|r| r.is_none()) {
+                    *hole = Some(cell);
+                } else {
+                    cells.push(Some(cell));
+                }
+            }
+        }
+        let count = cells.iter().flatten().count();
+        let mut swaps = Vec::new();
+        for tail in count..cells.len() {
+            if let Some(span) = cells[tail] {
+                let hole = cells[..count].iter().position(Option::is_none)?;
+                cells[hole] = Some(span);
+                if occupied[tail] {
+                    swaps.push((tail, hole));
+                }
+            }
+        }
+        self.tiles = cells.into_iter().take(count).flatten().collect();
+        debug_assert!(self.valid());
+        Some(swaps)
+    }
+
     pub fn reset(&mut self) {
         let (cols, rows) = self.dimensions();
         self.x = axis(cols);
@@ -179,6 +341,9 @@ impl Grid {
     // Internal left/top edges always have a neighbour in a complete tiling.
     pub fn edges(&self) -> Vec<Edge> {
         let mut edges = Vec::new();
+        if self.snap.is_some() {
+            return edges;
+        }
         for r in &self.tiles {
             for (vertical, axis, along, index, start, end) in [
                 (true, &self.x, &self.y, r.x, r.y, r.end_y),
@@ -217,7 +382,10 @@ impl Grid {
             }
         }
     }
+}
 
+#[cfg(test)]
+impl Grid {
     pub fn region(&self, first: usize, second: usize) -> Option<Vec<usize>> {
         let area = self.tiles.get(first)?.union(*self.tiles.get(second)?);
         let mut indices = Vec::new();

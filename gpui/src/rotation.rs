@@ -1,4 +1,8 @@
-use crate::model::{Overlay, Wall};
+use crate::{
+    grid::{Frozen, STACKS},
+    layout::{Grid, PRESETS},
+    model::{Overlay, Wall},
+};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
@@ -7,6 +11,10 @@ pub struct Rotation {
     pub portrait: bool,
     pub locked: bool,
     pub grace: u64,
+    #[serde(skip)]
+    stacks: Option<[usize; 3]>,
+    #[serde(default)]
+    stack_top: Option<f32>,
     chosen: [Option<usize>; 2],
     memory: [Option<usize>; 2],
     // A tail slot may have traded places with an audible/selected room.
@@ -23,6 +31,8 @@ impl Default for Rotation {
             portrait: false,
             locked: false,
             grace: 10,
+            stacks: None,
+            stack_top: None,
             chosen: [None; 2],
             memory: [None; 2],
             home: [None; 16],
@@ -34,6 +44,9 @@ impl Default for Rotation {
 impl Rotation {
     pub fn valid(&self, count: usize, capacity: usize) -> bool {
         (1..=120).contains(&self.grace)
+            && self
+                .stack_top
+                .is_none_or(|top| (0.25..=0.625).contains(&top))
             && self
                 .chosen
                 .iter()
@@ -116,6 +129,69 @@ impl Wall {
         changed
     }
 
+    pub fn is_ordinary(&self, id: usize) -> bool {
+        id < PRESETS.len() || self.layouts.stack_index(id).is_some()
+    }
+
+    fn ordinary_for(&self, portrait: bool) -> Vec<usize> {
+        if portrait {
+            self.rotation.stacks.into_iter().flatten().collect()
+        } else {
+            (0..PRESETS.len()).collect()
+        }
+    }
+
+    pub fn ordinary_layouts(&self) -> Vec<usize> {
+        self.ordinary_for(self.rotation.portrait)
+    }
+
+    pub fn sync_portrait_layouts(&mut self, width: f32, height: f32, visible: bool) {
+        let portrait = if self.rotation.locked {
+            self.rotation.portrait
+        } else {
+            height > width
+        };
+        if !portrait || self.fullscreen || width <= 0. || height <= 0. {
+            return;
+        }
+        // A wall tile has a 3 px inset on all sides. The minimum grid track
+        // is half a row, including on the tallest and shortest viewports.
+        let top = (((width - 6.) * 9. / 16. + 6.) / self.content_height(height, visible))
+            .clamp(0.25, 0.625);
+        self.ensure_stacks(top);
+    }
+
+    fn ensure_stacks(&mut self, top: f32) {
+        if self.rotation.stacks.is_some() && self.rotation.stack_top == Some(top) {
+            return;
+        }
+        // Append as needed, never insert before layouts referenced by older
+        // snapshots, orientation pairs, or the current selection.
+        let ids = self.rotation.stacks.unwrap_or_else(|| {
+            std::array::from_fn(|i| {
+                (PRESETS.len()..self.layouts.len())
+                    .find(|&id| self.layouts.stack_index(id) == Some(i))
+                    .unwrap_or_else(|| {
+                        let stack = Frozen {
+                            name: STACKS[i].into(),
+                            grid: Grid::portrait_stack(i + 2, top),
+                            portrait: Some(true),
+                        };
+                        self.layouts
+                            .restore(&stack, None)
+                            .expect("valid portrait stack")
+                    })
+            })
+        });
+        if let Some(old) = self.rotation.stack_top.filter(|&old| old != top) {
+            for (i, id) in ids.into_iter().enumerate() {
+                self.layouts.fit_portrait(id, i + 2, old, top);
+            }
+        }
+        self.rotation.stacks = Some(ids);
+        self.rotation.stack_top = Some(top);
+    }
+
     fn destination(&self, portrait: bool) -> usize {
         let d = portrait as usize;
         let count = self.capacity();
@@ -123,10 +199,16 @@ impl Wall {
         self.rotation.chosen[d]
             .filter(compatible)
             .or_else(|| self.layouts.pair(self.preset).filter(compatible))
-            .or_else(|| self.rotation.memory[d].filter(compatible))
-            .unwrap_or_else(|| {
-                (0..self.layouts.len())
+            .or_else(|| {
+                // Ignore landscape fallbacks recorded by old versions. Explicit choices
+                // and custom pairs above still take precedence in either direction.
+                self.rotation.memory[d]
                     .filter(compatible)
+                    .filter(|&id| !portrait || self.layouts.stack_index(id).is_some())
+            })
+            .unwrap_or_else(|| {
+                self.ordinary_for(portrait)
+                    .into_iter()
                     .min_by_key(|&id| {
                         let n = self.rectangles(id).len();
                         (count.abs_diff(n), std::cmp::Reverse(n))
@@ -135,7 +217,7 @@ impl Wall {
             })
     }
 
-    fn exchange(&mut self, a: usize, b: usize) {
+    pub(crate) fn exchange(&mut self, a: usize, b: usize) {
         self.slots.swap(a, b);
         self.audio.force_swap(a, b);
         self.rotation.displaced.swap(a, b);
@@ -177,6 +259,9 @@ impl Wall {
         self.expire(now);
         if self.rotation.locked || self.rotation.portrait == portrait {
             return;
+        }
+        if portrait && self.rotation.stacks.is_none() {
+            self.ensure_stacks(self.rotation.stack_top.unwrap_or(0.375));
         }
         self.rotation.memory[self.rotation.portrait as usize] = Some(self.preset);
         let next = self.destination(portrait);
@@ -228,6 +313,109 @@ mod tests {
         grid::GridAction as G,
         model::{Action::*, Preview},
     };
+    #[test]
+    fn rotating_uses_desktop_stacks_and_remembers_each_direction() {
+        let mut w = Wall::default();
+        let now = Instant::now();
+        let original = w.preset;
+        let landscape = w.ordinary_layouts();
+        assert_eq!(landscape, (0..PRESETS.len()).collect::<Vec<_>>());
+        w.sync_portrait_layouts(800., 1280., true);
+        w.rotate(true, now);
+        let portrait = w.ordinary_layouts();
+        assert_eq!(portrait.len(), 3);
+        assert_eq!(w.preset, portrait[2]); // 6 slots is equally close to 5 and 7.
+        for (i, &id) in portrait.iter().enumerate() {
+            assert!(w.is_ordinary(id) && !landscape.contains(&id));
+            let cells = w.rectangles(id);
+            assert_eq!(cells.len(), 3 + 2 * i);
+            assert_eq!(cells[0].w, 1.);
+            assert!(
+                (cells[0].h * w.content_height(1280., true) - 6. - 794. * 9. / 16.).abs() < 0.001
+            );
+            assert!(cells[1..]
+                .chunks_exact(2)
+                .all(|pair| { pair[0].x == 0. && pair[1].x == 0.5 && pair[0].y == pair[1].y }));
+        }
+        w.act(Layout(portrait[0]));
+        w.rotate(false, now);
+        assert_eq!((w.preset, w.ordinary_layouts()), (original, landscape));
+        w.rotate(true, now);
+        assert_eq!(w.preset, portrait[0]);
+        assert!(w.layouts.valid());
+    }
+
+    #[test]
+    fn device_resize_updates_defaults_but_preserves_adjusted_stacks_and_older_ids() {
+        let mut w = Wall::default();
+        let old = w.layouts.ensure_snap(crate::grid::Snap::Nine);
+        w.sync_portrait_layouts(800., 1280., true);
+        w.rotate(true, Instant::now());
+        let ids = w.ordinary_layouts();
+        let id = ids[0];
+        assert!(id > old && !w.is_ordinary(old));
+        let divider = w
+            .layouts
+            .edges(id)
+            .into_iter()
+            .find(|e| !e.divider.vertical)
+            .unwrap()
+            .divider;
+        w.layouts.move_divider(id, divider, 0., 0.55);
+        let customized = w.rectangles(id);
+        let before = w.rectangles(ids[1]);
+        let count = w.layouts.len();
+        w.rotation = serde_json::from_slice(&serde_json::to_vec(&w.rotation).unwrap()).unwrap();
+        w.sync_portrait_layouts(800., 1280., false);
+        assert_eq!(w.rectangles(id), customized);
+        assert!((w.rectangles(ids[1])[0].h * 1280. - 6. - 794. * 9. / 16.).abs() < 0.001);
+        w.sync_portrait_layouts(390., 844., true);
+        assert_eq!(w.ordinary_layouts(), ids);
+        assert_eq!(w.layouts.len(), count);
+        assert_eq!(w.rectangles(id), customized);
+        assert_ne!(w.rectangles(ids[1]), before);
+        assert!(w.layouts.valid());
+    }
+
+    #[test]
+    fn an_automatic_landscape_fallback_is_not_a_portrait_choice() {
+        for preset in [3, PRESETS.len()] {
+            let mut w = Wall::default();
+            w.layouts.ensure_snap(crate::grid::Snap::Aspect);
+            w.act(Layout(preset));
+            // Earlier versions sometimes remembered the horizontal layout for both directions.
+            w.rotation.memory[1] = Some(preset);
+            w.rotate(true, Instant::now());
+            assert!(w.ordinary_layouts().contains(&w.preset));
+            w.rotate(false, Instant::now());
+            assert_eq!(w.preset, preset);
+        }
+    }
+
+    #[test]
+    fn rotating_a_snap_grid_uses_portrait_then_restores_spans_and_positions() {
+        let now = Instant::now();
+        for kind in crate::grid::Snap::ALL {
+            let mut w = Wall::default();
+            w.act(SnapLayout(kind));
+            let id = w.preset;
+            w.slots[0] = Some(Preview::new(0));
+            assert!(w.place_on_grid(0, [0, 0, 2, 2]));
+            let last = w.capacity() - 1;
+            w.slots[last] = Some(Preview::new(1));
+            let before = w.rectangles(id);
+            w.rotate(true, now);
+            assert_eq!(w.preset, w.ordinary_layouts()[2]);
+            assert_eq!(w.rotation.pending(), 0);
+            assert_eq!(w.slots[..w.capacity()].iter().flatten().count(), 2);
+            w.rotate(false, now + Duration::from_secs(1));
+            assert_eq!(w.preset, id);
+            assert_eq!(w.rectangles(id), before);
+            assert_eq!(w.slots[0].unwrap().room, 0);
+            assert_eq!(w.slots[last].unwrap().room, 1);
+        }
+    }
+
     fn nine() -> Wall {
         let mut w = Wall::default();
         for a in [

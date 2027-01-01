@@ -6,16 +6,33 @@ use crate::{
     following::BILI,
 };
 
+mod layout;
+
 pub(super) const INPUT: usize = 2_000_000_002;
 
 impl Viewer {
-    pub(super) fn combo_input(&mut self, data: &str) {
-        let Some(edit) = self.combos.pending.take() else {
-            return;
+    pub(super) fn leave_layout_combos(&mut self) {
+        #[cfg(target_os = "windows")]
+        self.stop_combo_name();
+        self.combos = crate::combinations::Editor {
+            active: self.combos.active,
+            ..Default::default()
         };
+    }
+
+    pub(super) fn combo_input(&mut self, data: &str) {
         if self.wall.overlay != Some(Overlay::Combinations) {
             return;
         }
+        if self.combos.from_layouts && self.combos.pending == Some(C::ChangeName) {
+            if let Some(name) = data.strip_prefix("search:") {
+                self.combos.set_name(name);
+                return;
+            }
+        }
+        let Some(edit) = self.combos.pending.take() else {
+            return;
+        };
         let Some(name) = data.strip_prefix("text:").map(str::trim) else {
             return;
         };
@@ -24,8 +41,7 @@ impl Viewer {
             return;
         }
         if edit == C::ChangeName {
-            self.combos.name = name.into();
-            self.combos.error = None;
+            self.combos.set_name(name);
         } else if let C::Rename(id) | C::Duplicate(id) = edit {
             let Some(mut item) = self.follows.data.sets.find(id).cloned() else {
                 return;
@@ -64,7 +80,7 @@ impl Viewer {
     pub(super) fn edit_combo(&mut self, edit: C, cx: &mut Context<Self>) {
         self.cancel_gesture();
         if self.wall.overlay != Some(Overlay::Combinations) {
-            self.combos = Default::default();
+            self.leave_layout_combos();
             self.combos.from_layouts = self.wall.overlay == Some(Overlay::Layouts);
         }
         self.combos.error = None;
@@ -78,20 +94,60 @@ impl Viewer {
     fn change_combo(&mut self, edit: C) -> Result<(), &'static str> {
         let lib = &self.follows.data.sets;
         let missing = "未找到该组合，请重新选择";
+        if !matches!(edit, C::Save | C::Options | C::Toggle(_)) {
+            self.combos.overwrite = None;
+        }
         match edit {
+            C::Cancel if self.combos.from_layouts => {
+                let browsing = self.combos.mode == Some(C::Browse);
+                self.leave_layout_combos();
+                if browsing {
+                    self.wall.overlay = None;
+                } else {
+                    self.combos.from_layouts = true;
+                    self.combos.mode = Some(C::Browse);
+                }
+            }
             C::Cancel => {
                 self.combos.pending = None;
                 self.combos.mode = match self.combos.mode {
                     Some(C::Delete(id) | C::Update(id)) => Some(C::Inspect(id)),
-                    Some(C::New | C::Inspect(_)) if self.combos.from_layouts => Some(C::Browse),
                     _ => {
-                        self.wall.overlay = self.combos.from_layouts.then_some(Overlay::Layouts);
+                        self.wall.overlay = None;
                         None
                     }
                 };
             }
+            C::Inspect(id) if self.combos.from_layouts => {
+                let set = lib.find(id).ok_or(missing)?;
+                self.combos.mode = Some(edit);
+                if set.removed(&self.wall).next().is_none() {
+                    return self.change_combo(C::Apply(id));
+                }
+            }
             C::Browse | C::Inspect(_) | C::Delete(_) => self.combos.mode = Some(edit),
+            C::ChangeName if self.combos.from_layouts => {
+                #[cfg(target_os = "windows")]
+                self.start_combo_name();
+                #[cfg(target_os = "android")]
+                {
+                    self.combos.pending = Some(C::ChangeName);
+                    crate::video_bridge::command(&serde_json::json!({
+                        "token":INPUT,"title":"组合名称","value":self.combos.name,"limit":24,
+                        "searchBounds":self.combos.name_bounds.get(),"light":self.wall.profile.prefs.light,
+                        "done":true
+                    }).to_string());
+                }
+            }
+            C::Options => self.combos.expanded ^= true,
+            C::Rename(id) if self.combos.from_layouts => {
+                self.combos.set_name(&lib.find(id).ok_or(missing)?.name);
+                self.combos.mode = Some(edit);
+                #[cfg(target_os = "windows")]
+                self.start_combo_name();
+            }
             C::New | C::Update(_) => {
+                self.combos.expanded = false;
                 if let C::Update(id) = edit {
                     let s = lib.find(id).ok_or(missing)?;
                     self.combos.name = s.name.clone();
@@ -109,7 +165,11 @@ impl Viewer {
                     ];
                     self.combos.name = format!("组合 {}", lib.entries.len() + 1);
                 }
-                self.combos.mode = Some(edit)
+                self.combos.mode = Some(edit);
+                #[cfg(target_os = "windows")]
+                if self.combos.from_layouts && edit == C::New {
+                    self.start_combo_name();
+                }
             }
             C::ChangeName | C::Rename(_) | C::Duplicate(_) => {
                 let mut name = self.combos.name.clone();
@@ -124,21 +184,20 @@ impl Viewer {
             }
             C::Toggle(i) => self.combos.fields[i] ^= true,
             C::Save => {
-                let id = match self.combos.mode {
-                    Some(C::New) => 0,
-                    Some(C::Update(id)) => id,
-                    _ => return Err(missing),
-                };
-                let item = Combination::capture(
-                    &self.wall,
-                    id,
-                    self.combos.name.clone(),
-                    self.combos.fields,
-                )?;
+                let item = self.combos.save_item(lib, &self.wall)?;
                 let mut updated = lib.clone();
                 let key = updated.save(item)?;
                 self.store_sets(updated)?;
-                self.combos.mode = Some(C::Inspect(key));
+                if !matches!(self.combos.mode, Some(C::Rename(_))) {
+                    self.combos.active = Some(key);
+                }
+                if self.combos.from_layouts {
+                    self.leave_layout_combos();
+                    self.combos.from_layouts = true;
+                    self.combos.mode = Some(C::Browse);
+                } else {
+                    self.combos.mode = Some(C::Inspect(key));
+                }
             }
             C::ConfirmDelete(id) => {
                 if self.combos.mode != Some(C::Delete(id)) {
@@ -147,6 +206,9 @@ impl Viewer {
                 let mut updated = lib.clone();
                 updated.entries.retain(|s| s.id != id);
                 self.store_sets(updated)?;
+                if self.combos.active == Some(id) {
+                    self.combos.active = None;
+                }
                 if self.combos.from_layouts {
                     self.combos.mode = Some(C::Browse)
                 } else {
@@ -169,7 +231,8 @@ impl Viewer {
                 }
                 self.follows.clear();
                 self.follows.cancel_target();
-                self.combos = Default::default();
+                self.combos.active = Some(id);
+                self.leave_layout_combos();
                 self.warning.set(None);
             }
         }
@@ -178,7 +241,8 @@ impl Viewer {
 
     fn combo_thumbnail(&self, set: &Combination, w: f32, h: f32, detail: bool, t: Theme) -> Div {
         let mut grid = div().w(px(w)).h(px(h)).relative().flex_shrink_0();
-        for (i, r) in set.grid.cells().into_iter().enumerate() {
+        let layout = self.combos.from_layouts && self.wall.overlay == Some(Overlay::Combinations);
+        for (i, r) in set.grid.cells_in(w, h).into_iter().enumerate() {
             let s = set.slots[i].as_ref();
             let width = (w * r.w - 3.).max(1.);
             let mut tile = at(w * r.x + 1.5, h * r.y + 1.5, width, (h * r.h - 3.).max(1.))
@@ -199,13 +263,15 @@ impl Viewer {
                         .lookup(s.id)
                         .or_else(|| self.follows.data.history.get(s.id))
                     {
-                        if let Some(image) = self.photos.borrow_mut().get(&r.cover, false) {
-                            tile = tile.child(
-                                img(image)
-                                    .absolute()
-                                    .size_full()
-                                    .object_fit(ObjectFit::Cover),
-                            );
+                        if !layout {
+                            if let Some(image) = self.photos.borrow_mut().get(&r.cover, false) {
+                                tile = tile.child(
+                                    img(image)
+                                        .absolute()
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover),
+                                );
+                            }
                         }
                         r.name.clone()
                     } else {
@@ -214,14 +280,16 @@ impl Viewer {
                 } else {
                     "空位".into()
                 };
-                tile = tile.child(
+                let text = if layout {
+                    clipped(name, 12., if s.is_some() { t.text } else { t.muted })
+                } else {
                     clipped(name, 13., WHITE)
-                        .max_w(px((width - 4.).max(1.)))
                         .bg(rgba(0x151820bc))
                         .rounded(px(6.))
                         .px(px(8.))
-                        .py(px(4.)),
-                );
+                        .py(px(4.))
+                };
+                tile = tile.child(text.max_w(px((width - 4.).max(1.))));
             } else if s.is_some() {
                 tile = tile.bg(rgb(t.accent));
             }
@@ -291,6 +359,31 @@ impl Viewer {
         list
     }
 
+    fn combo_options(&self, w: f32, t: Theme, cx: &Context<Self>) -> Div {
+        let mut body = div().flex().flex_col().gap(px(10.));
+        for row in 0..4 {
+            let mut pair = div().flex().gap(px(10.));
+            for i in row * 2..row * 2 + 2 {
+                if i == 7 && self.wall.layouts.pair(self.wall.preset).is_none() {
+                    continue;
+                }
+                pair = pair.child(tap(
+                    t.row()
+                        .when(w < 400., |r| r.px(px(8.)).gap(px(4.)))
+                        .w(px((w - 10.) / 2.))
+                        .rounded(px(10.))
+                        .child(label(FIELDS[i], 15., t.text))
+                        .child(div().flex_1())
+                        .child(toggle(self.combos.fields[i], false, t)),
+                    Action::Combination(C::Toggle(i)),
+                    cx,
+                ));
+            }
+            body = body.child(pair);
+        }
+        body
+    }
+
     pub(super) fn combo_dialog(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let t = Theme::new(self.wall.profile.prefs.light);
         let edit = &self.combos;
@@ -349,12 +442,8 @@ impl Viewer {
                         &fields
                     }
                 )));
-                let removed = self
-                    .wall
-                    .slots
-                    .iter()
-                    .flatten()
-                    .filter(|p| p.live.is_none_or(|id| !set.includes(id)))
+                let removed = set
+                    .removed(&self.wall)
                     .map(|p| self.room_name(p))
                     .collect::<Vec<_>>();
                 if !removed.is_empty() {
@@ -465,25 +554,7 @@ impl Viewer {
                         body = body.child(note(
                             "房间、格位和分隔比例始终保存。可额外选择以下参数。".into(),
                         ));
-                        for row in 0..4 {
-                            let mut pair = div().flex().gap(px(10.));
-                            for i in row * 2..row * 2 + 2 {
-                                if i == 7 && self.wall.layouts.pair(self.wall.preset).is_none() {
-                                    continue;
-                                }
-                                pair = pair.child(tap(
-                                    t.row()
-                                        .w(px((w - 10.) / 2.))
-                                        .rounded(px(10.))
-                                        .child(label(FIELDS[i], 15., t.text))
-                                        .child(div().flex_1())
-                                        .child(toggle(edit.fields[i], false, t)),
-                                    Action::Combination(C::Toggle(i)),
-                                    cx,
-                                ));
-                            }
-                            body = body.child(pair);
-                        }
+                        body = body.child(self.combo_options(w, t, cx));
                         footer = footer.child(button("取消", C::Cancel, false)).child(button(
                             if update {
                                 "确认更新"

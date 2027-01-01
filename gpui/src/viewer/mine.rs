@@ -727,12 +727,26 @@ impl Viewer {
                 }
                 Some(3) => {
                     let rotation = &self.wall.rotation;
-                    body=body.child(switch("锁定当前方向",rotation.locked,Action::Orientation))
-                        .child(row("旋转后保留超出画面",&format!("{} 秒",rotation.grace),Action::Grace))
-                        .child(switch("锁定当前布局比例",self.wall.layouts.locked(self.wall.preset),Action::Lock))
-                        .child(row("编辑布局与方向配对",self.wall.layouts.name(self.wall.preset),Action::Grid(GridAction::Open)))
-                        .child(switch("声音跟随画面",self.wall.audio.follow,Action::Audio(AudioAction::Follow)))
-                        .child(note("自动旋转时暂存放不下的房间，超时关闭。手动缩小布局需要确认。锁定比例后仍可长按画面换位。"));
+                    body = body
+                        .child(switch("锁定当前方向", rotation.locked, Action::Orientation))
+                        .child(row(
+                            "旋转后保留超出画面",
+                            &format!("{} 秒", rotation.grace),
+                            Action::Grace,
+                        ))
+                        .child(row(
+                            "编辑布局与方向配对",
+                            self.wall.layouts.name(self.wall.preset),
+                            Action::Grid(GridAction::Open),
+                        ))
+                        .child(switch(
+                            "声音跟随画面",
+                            self.wall.audio.follow,
+                            Action::Audio(AudioAction::Follow),
+                        ))
+                        .child(note(
+                            "自动旋转时暂存放不下的房间，超时关闭。手动缩小布局需要确认。",
+                        ));
                 }
                 Some(4) => {
                     body=body.child(row("弹幕样式和过滤","滚动、浮窗与过滤",Action::Gesture(GestureAction::Comments)))

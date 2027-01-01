@@ -70,11 +70,13 @@ use crate::following::{FollowAction as F, Following, Panel as FollowPanel};
 use std::cell::{Cell, RefCell};
 mod editor;
 mod gestures;
+mod layout_picker;
 mod mine;
 mod mixer;
 mod monitor_page;
 mod navigation;
 mod player_controls;
+mod snap_drag;
 mod tile_controls;
 mod transfer_panel;
 use crate::profile::Edit;
@@ -121,6 +123,7 @@ struct Viewer {
     audience: audience::Audience,
     tool_notice: Option<(&'static str, Task<()>)>,
     divider: Option<gestures::BorderDrag>,
+    snap_drag: Option<snap_drag::GridDrag>,
     gesture: gestures::Interaction,
     expiry: Option<Task<()>>,
     scheduled: Option<Instant>,
@@ -311,6 +314,7 @@ impl Viewer {
             tool_notice: None,
             drag: None,
             divider: None,
+            snap_drag: None,
             gesture: Default::default(),
             saved: std::cell::RefCell::new(saved),
             expiry: None,
@@ -386,7 +390,14 @@ impl Viewer {
         let changed = self.wall.expire(now);
         if self.wall.rotation.portrait != portrait && !self.wall.rotation.locked {
             self.cancel_gesture();
+            let in_layouts = self.wall.overlay == Some(Overlay::Layouts);
+            if self.wall.overlay == Some(Overlay::Combinations) && self.combos.from_layouts {
+                self.leave_layout_combos();
+            }
             self.wall.rotate(portrait, now);
+            if in_layouts {
+                self.wall.act(Action::LayoutGroup(false));
+            }
             if self.follows.target.is_some() {
                 self.follows.cancel_target();
                 self.follows.message = "布局已变化，请重新选择位置".into();
@@ -438,6 +449,7 @@ impl Viewer {
             && self.wall.page == Page::Wall
             && self.wall.overlay.is_none()
             && self.divider.is_none()
+            && self.snap_drag.is_none()
             && self.drag.is_none()
         {
             let delay = self.wall.profile.prefs.timeout;
@@ -486,6 +498,13 @@ impl Viewer {
             if matches!(action, Action::Profile(_) | Action::Page(_)) {
                 self.transfer = Default::default();
             }
+        }
+        if self.wall.overlay == Some(Overlay::Combinations)
+            && self.combos.from_layouts
+            && matches!(action, Action::LayoutGroup(_) | Action::Dismiss)
+        {
+            self.leave_layout_combos();
+            self.wall.overlay = None;
         }
         if let Action::Combination(edit) = action {
             self.edit_combo(edit, cx);
@@ -743,7 +762,11 @@ impl Viewer {
         let top = self.wall.tile_top_inset(r.y == 0., self.visible);
         let focus = self.wall.selected == Some(i);
         let target = self.drag.is_some_and(|(_, target)| target == Some(i));
-        let controls = self.visible && focus && self.drag.is_none() && !self.wall.drawer_open();
+        let controls = self.visible
+            && focus
+            && self.drag.is_none()
+            && self.snap_drag.is_none()
+            && !self.wall.drawer_open();
         let width = r.w * w - 6.;
         let bottom = if !self.visible
             || (cfg!(target_os = "windows") && self.wall.fullscreen)
@@ -915,7 +938,7 @@ impl Viewer {
                     );
                 }
             }
-        } else if self.drag.is_none() {
+        } else if self.drag.is_none() && self.snap_drag.is_none() {
             let add = Action::Select(i);
             tile = tile.child(
                 div()
@@ -966,11 +989,15 @@ impl Viewer {
         let mut wall = div().size_full();
         for (i, r) in self
             .wall
-            .rectangles(self.wall.preset)
+            .layouts
+            .cells_in(self.wall.preset, width, height)
             .into_iter()
             .enumerate()
         {
             wall = wall.child(self.tile(i, r, width, height, cx));
+        }
+        if let Some(drag) = &self.snap_drag {
+            return wall.child(drag.guide(width, height));
         }
         if self.visible && !self.wall.drawer_open() && self.wall.dock != Dock::Bar {
             wall = wall.child(tool(
@@ -1001,7 +1028,8 @@ impl Viewer {
     ) -> Div {
         let t = Theme::new(self.wall.profile.prefs.light);
         let mut grid = div().relative().w(px(width)).h(px(height));
-        for (i, r) in self.wall.rectangles(preset).into_iter().enumerate() {
+        let rects = self.wall.layouts.cells_in(preset, width, height);
+        for (i, r) in rects.into_iter().enumerate() {
             let mut box_ = at(
                 r.x * width + 2.,
                 r.y * height + 2.,
@@ -1112,103 +1140,12 @@ impl Viewer {
     fn dialog(&self, overlay: Overlay, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let t = Theme::new(self.wall.profile.prefs.light);
         let (title, body) = match overlay {
+            Overlay::Layouts => return self.layout_picker(width, height, false, cx),
+            Overlay::Combinations if self.combos.from_layouts => {
+                return self.layout_picker(width, height, true, cx);
+            }
             Overlay::Combinations => return self.combo_dialog(width, height, cx),
             Overlay::Follow => return self.follow_panel(width, height, cx),
-            Overlay::Layouts => {
-                let compact = width < 610.;
-                let cols = if compact { 2 } else { 4 };
-                let gaps = (cols - 1) as f32 * 12.;
-                let cw = ((width - 74. - gaps) / cols as f32).min(216.);
-                let ch = ((height - 230.) / 3.).clamp(88., 138.);
-                let count = self.wall.layouts.len();
-                let bw = cw * cols as f32 + gaps;
-
-                let mut cards = div()
-                    .w(px(bw))
-                    .h(px((ch + 12.) * count.div_ceil(cols) as f32))
-                    .relative();
-                for i in 0..count {
-                    let title = self.wall.layouts.name(i).to_owned();
-                    let selected = self.wall.preset == i;
-                    let card = at(
-                        (i % cols) as f32 * (cw + 12.),
-                        (i / cols) as f32 * (ch + 12.),
-                        cw,
-                        ch,
-                    )
-                    .bg(rgb(if selected { t.selected } else { t.card }))
-                    .border_1()
-                    .border_color(rgb(if selected { BLUE } else { t.line }))
-                    .rounded(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(7.))
-                    .items_center()
-                    .justify_center()
-                    .child(self.miniature(i, 128f32.min(cw - 16.), (ch - 44.).min(72.), false, cx))
-                    .child(
-                        follows::clipped(
-                            title,
-                            if cw < 166. { 13. } else { 15. },
-                            if selected { t.accent } else { t.text },
-                        )
-                        .max_w(px(cw - 12.))
-                        .when(selected, |e| e.font_weight(FontWeight::SEMIBOLD)),
-                    );
-                    cards = cards.child(tap(card, Action::Layout(i), cx));
-                }
-                let locked = self.wall.layouts.locked(self.wall.preset);
-                let body = div()
-                    .w(px(bw))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id("layout-catalog")
-                            .w(px(bw))
-                            .h(px(((ch + 12.) * 3.).min((height - 194.).max(96.))))
-                            .overflow_y_scroll()
-                            .child(cards),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .w_full()
-                            .gap(px(6.))
-                            .items_center()
-                            .child(glyph_button(
-                                "edit",
-                                "编辑布局或新建布局",
-                                Action::Grid(GridAction::Open),
-                                false,
-                                t,
-                                cx,
-                            ))
-                            .child(glyph_button(
-                                "layers",
-                                "直播间组合",
-                                Action::Combination(crate::combinations::Edit::Browse),
-                                false,
-                                t,
-                                cx,
-                            ))
-                            .child(div().flex_1())
-                            .child(glyph_button(
-                                if locked { "lock" } else { "unlock" },
-                                if locked {
-                                    "解锁分隔比例"
-                                } else {
-                                    "锁定分隔比例"
-                                },
-                                Action::Lock,
-                                locked,
-                                t,
-                                cx,
-                            )),
-                    );
-                ("布局预设与自定义".to_string(), body)
-            }
             Overlay::Mixer => return self.mixer(width, height, cx),
             Overlay::Gestures => return self.gesture_panel(width, height, cx),
             Overlay::Editor => return self.editor(width, height, cx),
@@ -1348,6 +1285,7 @@ impl Render for Viewer {
             return mini.child(at(0., 0., 1., 1.).bg(rgb(0x101114)));
         }
         if w > 0. && h > 0. && self.follows.foreground {
+            self.wall.sync_portrait_layouts(w, h, self.visible);
             self.sync_orientation(h > w, cx);
         }
         if let Some(i) = self.follows.scroll_to.take() {
@@ -1444,7 +1382,7 @@ impl Render for Viewer {
                     cx.stop_propagation();
                     return;
                 }
-                if e.keystroke.key == "escape" && v.divider.is_some() {
+                if e.keystroke.key == "escape" && (v.divider.is_some() || v.snap_drag.is_some()) {
                     cx.stop_propagation();
                     v.cancel_contact(cx);
                     return;

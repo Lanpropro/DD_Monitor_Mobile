@@ -46,16 +46,18 @@ final class TabletControls {
         }
         EditText field = new EditText(host);
         field.setSingleLine(true);
-        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        boolean done = request.optBoolean("done");
+        field.setImeOptions((done ? android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                                  : android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)
             | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(request.optInt("limit", 80))});
         boolean light = request.optBoolean("light");
         field.setBackgroundColor(light ? 0xfffafafe : 0xff2b2e32);
         field.setTextColor(light ? 0xff172333 : 0xfff1f2f5);
         field.setPadding(0, 0, 0, 0);
         field.setTextSize(14);
         field.setText(request.optString("value"));
-        field.setSelection(field.length());
+        if (done) field.selectAll(); else field.setSelection(field.length());
         android.widget.PopupWindow editor = new android.widget.PopupWindow(field, width, height, true);
         editor.setOutsideTouchable(true);
         editor.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));

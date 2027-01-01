@@ -79,8 +79,8 @@ impl Viewer {
                         .map(|p| self.room_name(p))
                         .unwrap_or("空位".into());
                     title = format!("第 {} 格  ·  {}", i + 1, original);
-                    let rect = self.wall.rectangles(self.wall.preset)[i];
                     let hwall = self.wall.content_height(h, true);
+                    let rect = self.wall.layouts.cells_in(self.wall.preset, w, hwall)[i];
                     x = (w * (rect.x + rect.w * 0.5) - width / 2.)
                         .clamp(12., (w - width - 12.).max(12.));
                     viewport = viewport.min(380.);

@@ -107,9 +107,6 @@ impl Combination {
                 scale: fields[6].then_some(p.zoom),
             }));
         }
-        if !slots.iter().any(Option::is_some) {
-            return Err("请先把至少一个房间放到直播墙");
-        }
         let mut fields = fields;
         fields[7] &= w.layouts.pair(w.preset).is_some();
         let pair = w
@@ -158,7 +155,14 @@ impl Combination {
                 && p.valid()
                 && self.fields[..7] == actual
                 && s.scale.is_none_or(|scale| (1.0..=3.0).contains(&scale))
-        }) && !keys.is_empty()
+        })
+    }
+
+    pub fn removed<'a>(&'a self, wall: &'a Wall) -> impl Iterator<Item = &'a Preview> {
+        wall.slots
+            .iter()
+            .flatten()
+            .filter(|p| p.live.is_none_or(|id| !self.includes(id)))
     }
 
     pub fn includes(&self, id: usize) -> bool {
@@ -263,6 +267,7 @@ pub enum Edit {
     Inspect(u64),
     Update(u64),
     ChangeName,
+    Options,
     Toggle(usize),
     Save,
     Rename(u64),
@@ -280,6 +285,55 @@ pub struct Editor {
     pub name: String,
     pub error: Option<&'static str>,
     pub from_layouts: bool,
+    pub expanded: bool,
+    pub active: Option<u64>,
+    pub overwrite: Option<u64>,
+    #[cfg(target_os = "android")]
+    pub name_bounds: std::rc::Rc<std::cell::Cell<[f32; 4]>>,
+}
+
+impl Editor {
+    pub fn set_name(&mut self, name: &str) {
+        self.error = None;
+        self.overwrite = None;
+        self.name = name.into();
+    }
+
+    pub fn save_item(&mut self, lib: &Library, wall: &Wall) -> Result<Combination, &'static str> {
+        let name = self.name.trim();
+        if !valid_name(name) {
+            return Err("名称需要 1 至 24 个字符");
+        }
+        let mut matching = lib.entries.iter().filter(|s| s.name == name);
+        let target = matching.next().map(|s| s.id);
+        let id = match self.mode {
+            Some(Edit::New) if self.from_layouts => match target {
+                None => 0,
+                Some(_) if matching.next().is_some() => {
+                    return Err("已有多个同名组合，请在对应卡片上更新")
+                }
+                Some(key) if self.overwrite != Some(key) => {
+                    self.overwrite = Some(key);
+                    return Err("已有同名组合，再次确认将用当前画面覆盖。");
+                }
+                Some(key) => key,
+            },
+            Some(Edit::New) => 0,
+            Some(Edit::Rename(id) | Edit::Update(id)) => {
+                if self.from_layouts && target.is_some_and(|other| other != id) {
+                    return Err("已有同名组合");
+                }
+                if self.mode == Some(Edit::Rename(id)) {
+                    let mut item = lib.find(id).ok_or("组合已删除")?.clone();
+                    item.name = name.to_owned();
+                    return Ok(item);
+                }
+                id
+            }
+            _ => return Err("请先选择要保存的组合"),
+        };
+        Combination::capture(wall, id, name.to_owned(), self.fields)
+    }
 }
 
 #[cfg(test)]
@@ -301,6 +355,52 @@ mod tests {
         w.status[0].state = "frame".into();
         w
     }
+    #[test]
+    fn empty_template_reuses_layout_and_warns_before_removing_rooms() {
+        let empty = Wall::default();
+        let item = Combination::capture(&empty, 0, "空墙".into(), [true; 8]).unwrap();
+        assert!(item.valid());
+        let original = wall();
+        assert_eq!(item.removed(&original).count(), 2);
+        let restored = item.prepare(&original, &Catalog::default()).unwrap();
+        assert_eq!(restored.selected, None);
+        assert_eq!(restored.capacity(), empty.capacity());
+        assert_eq!(item.removed(&restored).count(), 0);
+        assert!(restored.slots.iter().all(Option::is_none));
+        assert!(restored.encode().is_ok());
+    }
+
+    #[test]
+    fn layout_combo_name_conflicts_require_confirmation_and_rename_keeps_slots() {
+        let mut w = wall();
+        let mut lib = Library::default();
+        let original = Combination::capture(&w, 0, "比赛".into(), [true; 8]).unwrap();
+        assert_eq!(original.removed(&w).count(), 0);
+        let id = lib.save(original.clone()).unwrap();
+        let mut editor = Editor {
+            mode: Some(Edit::New),
+            from_layouts: true,
+            ..Default::default()
+        };
+        editor.set_name(" 比赛 ");
+        w.swap(0, 1);
+        assert!(editor.save_item(&lib, &w).is_err());
+        assert_eq!(editor.overwrite, Some(id));
+        editor.set_name("双路");
+        assert_eq!(editor.overwrite, None);
+        assert_eq!(editor.save_item(&lib, &w).unwrap().id, 0);
+        editor.set_name("比赛");
+        assert!(editor.save_item(&lib, &w).is_err());
+        let updated = editor.save_item(&lib, &w).unwrap();
+        assert_eq!(updated.id, id);
+        assert!(updated.slots[0].is_none());
+        editor.mode = Some(Edit::Rename(id));
+        editor.set_name("复盘");
+        let renamed = editor.save_item(&lib, &w).unwrap();
+        assert_eq!(renamed.slots, original.slots);
+        assert_eq!(renamed.name, "复盘");
+    }
+
     #[test]
     fn combination_quality_is_explicit_only_when_saved() {
         let mut w = wall();

@@ -143,8 +143,8 @@ impl Wall {
     }
 
     pub fn outputs(&self, w: f32, h: f32, scale: f32, visible: bool) -> Vec<Value> {
-        let rects = self.rectangles(self.preset);
         let height = self.content_height(h, visible);
+        let rects = self.layouts.cells_in(self.preset, w, height);
         // The drawer overlays the live wall. Only a full page switch invokes the page policy.
         let away = self.page != Page::Wall && !self.drawer_open();
         let px = |v: f32| (scale * v).round() as i32;
@@ -184,6 +184,25 @@ impl Wall {
 mod tests {
     use super::*;
     use crate::model::Action::*;
+    #[test]
+    fn aspect_grid_keeps_spanning_video_at_sixteen_by_nine() {
+        let mut wall = Wall::default();
+        wall.act(Trial(2));
+        wall.act(SnapLayout(crate::grid::Snap::Aspect));
+        assert!(wall.place_on_grid(1, [1, 0, 2, 2]));
+        for (w, h) in [(1280., 800.), (800., 1280.)] {
+            for visible in [true, false] {
+                let outputs = wall.outputs(w, h, 1., visible);
+                assert_eq!(outputs.len(), 2);
+                for o in outputs {
+                    let width = o["w"].as_i64().unwrap();
+                    let height = o["h"].as_i64().unwrap();
+                    assert!((width * 9 - height * 16).abs() <= 13);
+                }
+            }
+        }
+    }
+
     #[test]
     fn small_tiles_retain_waiting_room_controls_in_the_compact_menu() {
         let mut s = Status::default();

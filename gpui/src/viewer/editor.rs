@@ -76,11 +76,8 @@ impl Viewer {
                     .child(icon(name, 21., t.muted))
             }
         };
-        let locked = draft.locked();
-        let editable = !locked && !draft.preset();
         let grid = draft.grid();
         let tiles = grid.cells();
-        let selected = draft.selection();
         let compact = width < 736.;
         let panel_w = (width - 32.).min(920.);
         let left = if compact {
@@ -97,10 +94,6 @@ impl Viewer {
             .rounded(px(12.))
             .bg(rgb(0x101114));
         for (i, cell) in tiles.iter().enumerate() {
-            let active = selected.as_ref().map_or(
-                draft.first == Some(i) || draft.second == Some(i),
-                |region| region.contains(&i),
-            );
             let node = at(
                 cell.x * left + 3.,
                 cell.y * preview_h + 3.,
@@ -112,20 +105,12 @@ impl Viewer {
             .flex()
             .items_center()
             .justify_center()
-            .bg(rgb(if active { 0x165974 } else { 0x3c4044 }))
-            .when(active, |e| {
-                e.border_2()
-                    .border_color(rgb(if selected.is_some() { BLUE } else { 0xfb7299 }))
-            })
+            .bg(rgb(0x3c4044))
             .child(label((i + 1).to_string(), 16., WHITE));
-            preview = preview.child(if editable {
-                tap(node, Action::Grid(Select(i)), cx)
-            } else {
-                node
-            });
+            preview = preview.child(node);
         }
         let line = draft.line();
-        if !locked {
+        if grid.snap.is_none() {
             for edge in grid.edges() {
                 if line.is_some_and(|l| l.divider == edge.divider) {
                     let segment = if edge.divider.vertical {
@@ -147,56 +132,22 @@ impl Viewer {
                 }
             }
         }
-        let mut sizes = row().child(label("新建", 14., t.muted).w(px(44.)));
-        for n in 2..=4 {
-            sizes = sizes.child(button(
-                &format!("{n} × {n}"),
-                New(n),
-                !draft.preset() && grid.dimensions() == (n, n),
-                true,
-            ));
-        }
-        let hint = if locked {
-            "解锁后可调整布局，画面仍可正常换位"
-        } else if draft.preset() {
-            "复制后可合并或拆分，长按相邻画面边缘可调比例"
-        } else if selected.is_none() {
-            "选区跨过已合并的画面，请先拆分或重选"
-        } else if draft.first.is_none() {
-            "点矩形的两个对角格合并，点已合并的格子拆分"
-        } else if draft.can_split() {
-            "点拆分恢复网格，也可以继续选择对角格"
-        } else if draft.second.is_none() {
-            "再点一个对角格，选中整个矩形"
-        } else {
-            "已选中蓝色区域，再点一次可取消"
-        };
         let workbench = div()
             .w(px(left))
             .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(sizes)
             .child(preview)
-            .child(label(hint, 13., t.muted).h(px(20.)).overflow_hidden())
-            .child(
-                row()
-                    .child(button(
-                        "合并",
-                        Merge,
-                        false,
-                        editable && draft.second.is_some() && selected.is_some(),
-                    ))
-                    .child(button("拆分", Split, false, editable && draft.can_split()))
-                    .child(symbol(
-                        "reset",
-                        "重置比例",
-                        Reset,
-                        false,
-                        !locked && line.is_some(),
-                    )),
-            );
+            .child(label(
+                if grid.snap.is_some() {
+                    "在直播墙上长按画面边角拖动缩放"
+                } else {
+                    "长按直播墙上的画面边缘可调整比例"
+                },
+                13.,
+                t.muted,
+            ));
         let mut other = row();
         for (title, mode) in [("通用", None), ("横屏", Some(false)), ("竖屏", Some(true))] {
             other = other.child(button(
@@ -230,11 +181,12 @@ impl Viewer {
                 )
             },
         );
-        let adjustable = !locked && line.is_some();
+        let adjustable = grid.snap.is_none() && line.is_some();
         let ratio = row()
             .child(button(&line_title, NextLine, false, adjustable))
             .child(symbol("minus", "减小比例", Nudge(-1), false, adjustable))
-            .child(symbol("plus", "增大比例", Nudge(1), false, adjustable));
+            .child(symbol("plus", "增大比例", Nudge(1), false, adjustable))
+            .child(symbol("reset", "重置比例", Reset, false, adjustable));
         let pair = draft.pair();
         let adjacent = |forward: bool| {
             let n = layouts.len();
@@ -274,23 +226,14 @@ impl Viewer {
             .flex_col()
             .gap(px(12.))
             .w(px(if compact { left } else { panel_w - left - 64. }))
-            .child(
-                row()
-                    .child(name_row.flex_1().min_w_0())
-                    .child(symbol("copy", "复制布局", Copy, false, true))
-                    .child(symbol(
-                        if locked { "lock" } else { "unlock" },
-                        if locked {
-                            "解锁比例"
-                        } else {
-                            "锁定比例"
-                        },
-                        Lock,
-                        locked,
-                        true,
-                    )),
-            )
-            .child(ratio)
+            .child(row().child(name_row.flex_1().min_w_0()).child(symbol(
+                "copy",
+                "复制布局",
+                Copy,
+                false,
+                true,
+            )))
+            .when(adjustable, |c| c.child(ratio))
             .child(label("适用方向", 13., t.muted).h(px(20.)).justify_start())
             .child(other)
             .child(
@@ -349,7 +292,7 @@ impl Viewer {
             .gap(px(24.))
             .child(workbench)
             .child(controls);
-        let body_h = (height - 156.).min(if compact { 872. } else { preview_h + 152. });
+        let body_h = (height - 156.).min(if compact { 872. } else { preview_h + 108. });
         let panel = div()
             .w(px(panel_w))
             .flex()

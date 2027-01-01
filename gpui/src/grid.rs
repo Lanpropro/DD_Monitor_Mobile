@@ -1,16 +1,20 @@
-pub use crate::layout::Divider;
+pub use crate::layout::{Divider, Snap};
 use crate::layout::{Edge, Grid, Rect, PRESETS};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GridAction {
     Open,
+    // The old diagonal-selection editor is retained only for legacy snapshot fixtures.
+    #[cfg(test)]
     New(usize),
+    #[cfg(test)]
     Select(usize),
+    #[cfg(test)]
     Merge,
+    #[cfg(test)]
     Split,
     Reset,
-    Lock,
     Copy,
     Rename,
     NextLine,
@@ -20,21 +24,32 @@ pub enum GridAction {
     Save,
 }
 
+// Qt ddm/layouts.py: one full-width video above 1, 2 or 3 pairs.
+pub(crate) const STACKS: [&str; 3] = ["主画面 + 2 小", "主画面 + 4 小", "主画面 + 6 小"];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Layout {
     name: String,
     grid: Grid,
-    locked: bool,
     portrait: Option<bool>,
     pair: Option<usize>,
 }
 
 impl Layout {
+    fn stack_index(&self) -> Option<usize> {
+        if self.portrait != Some(true) {
+            return None;
+        }
+        let index = STACKS.iter().position(|&name| self.name == name)?;
+        self.grid
+            .same_shape(&Grid::portrait_stack(index + 2, 0.5))
+            .then_some(index)
+    }
+
     fn new(name: String, grid: Grid) -> Self {
         Self {
             name,
             grid,
-            locked: false,
             portrait: None,
             pair: None,
         }
@@ -46,7 +61,9 @@ pub(crate) struct Draft {
     id: Option<usize>,
     line: usize,
     layout: Layout,
+    #[cfg(test)]
     pub first: Option<usize>,
+    #[cfg(test)]
     pub second: Option<usize>,
 }
 
@@ -56,28 +73,27 @@ impl Draft {
             id,
             layout,
             line: 0,
+            #[cfg(test)]
             first: None,
+            #[cfg(test)]
             second: None,
         }
     }
 
     pub fn preset(&self) -> bool {
-        self.id.is_some_and(|id| id < PRESETS.len())
+        self.id.is_some_and(|id| {
+            id < PRESETS.len()
+                || self
+                    .layout
+                    .grid
+                    .snap
+                    .is_some_and(|k| self.layout.name == k.name())
+                || self.layout.stack_index().is_some()
+        })
     }
 
     pub fn grid(&self) -> &Grid {
         &self.layout.grid
-    }
-
-    pub fn selection(&self) -> Option<Vec<usize>> {
-        let Some(i) = self.first else {
-            return Some(Vec::new());
-        };
-        self.grid().region(i, self.second.unwrap_or(i))
-    }
-
-    pub fn locked(&self) -> bool {
-        self.layout.locked
     }
 
     pub fn portrait(&self) -> Option<bool> {
@@ -103,6 +119,7 @@ impl Draft {
         }
     }
 
+    #[cfg(test)]
     pub fn can_split(&self) -> bool {
         self.second.is_none() && self.first.is_some_and(|i| self.grid().splittable(i))
     }
@@ -169,12 +186,55 @@ impl Layouts {
         self.entries[id].grid.cells()
     }
 
-    pub fn locked(&self, id: usize) -> bool {
-        self.entries[id].locked
+    pub fn cells_in(&self, id: usize, width: f32, height: f32) -> Vec<Rect> {
+        self.entries[id].grid.cells_in(width, height)
     }
 
-    pub fn toggle_lock(&mut self, id: usize) {
-        self.entries[id].locked = !self.entries[id].locked;
+    pub fn snap(&self, id: usize) -> Option<Snap> {
+        self.entries.get(id)?.grid.snap
+    }
+
+    pub fn find_snap(&self, kind: Snap) -> Option<usize> {
+        self.entries.iter().position(|l| l.grid.snap == Some(kind))
+    }
+
+    // Append on first use so old preset, custom, pairing, and rotation IDs never move.
+    pub fn ensure_snap(&mut self, kind: Snap) -> usize {
+        if let Some(id) = self.find_snap(kind) {
+            return id;
+        }
+        let mut grid = Grid::square(kind.size());
+        grid.snap = Some(kind);
+        self.entries.push(Layout::new(kind.name().into(), grid));
+        self.len() - 1
+    }
+
+    pub fn footprint(&self, id: usize, slot: usize) -> Option<[usize; 4]> {
+        self.entries.get(id)?.grid.footprint(slot)
+    }
+
+    pub fn place_snap(
+        &mut self,
+        id: usize,
+        slot: usize,
+        area: [usize; 4],
+        occupied: [bool; 16],
+    ) -> Option<Vec<(usize, usize)>> {
+        self.entries
+            .get_mut(id)?
+            .grid
+            .place_snap(slot, area, occupied)
+    }
+
+    pub(crate) fn stack_index(&self, id: usize) -> Option<usize> {
+        self.entries.get(id)?.stack_index()
+    }
+
+    pub(crate) fn fit_portrait(&mut self, id: usize, rows: usize, old_top: f32, new_top: f32) {
+        let grid = &mut self.entries[id].grid;
+        if *grid == Grid::portrait_stack(rows, old_top) {
+            *grid = Grid::portrait_stack(rows, new_top);
+        }
     }
 
     pub fn pair(&self, id: usize) -> Option<usize> {
@@ -208,17 +268,11 @@ impl Layouts {
     }
 
     pub fn divider(&self, id: usize, x: f32, y: f32, width: f32, height: f32) -> Option<Divider> {
-        if self.locked(id) {
-            None
-        } else {
-            self.hit_divider(id, x, y, width, height)
-        }
+        self.hit_divider(id, x, y, width, height)
     }
 
     pub fn move_divider(&mut self, id: usize, divider: Divider, x: f32, y: f32) {
-        if !self.locked(id) {
-            self.entries[id].grid.move_divider(divider, Some((x, y)));
-        }
+        self.entries[id].grid.move_divider(divider, Some((x, y)));
     }
 
     pub fn cancel_divider(&mut self, id: usize, divider: Divider) {
@@ -286,6 +340,7 @@ impl Layouts {
                     self.entries.get(current)?.clone(),
                 ))
             }
+            #[cfg(test)]
             New(n @ 2..=4) => {
                 self.draft = Some(Draft::new(None, Layout::new(next_name(), Grid::square(n))));
             }
@@ -293,7 +348,6 @@ impl Layouts {
             _ => {
                 let d = self.draft.as_mut()?;
                 match action {
-                    Lock => d.layout.locked = !d.layout.locked,
                     Copy => {
                         d.id = None;
                         d.layout.pair = None;
@@ -303,16 +357,17 @@ impl Layouts {
                         d.layout.pair = (d.pair() != Some(id)).then_some(id);
                     }
                     Direction(portrait) if !d.preset() => d.layout.portrait = portrait,
-                    Reset if !d.locked() => d.layout.grid.reset(),
+                    Reset => d.layout.grid.reset(),
                     NextLine => d.line += 1,
-                    Nudge(step) if !d.locked() => {
+                    Nudge(step) => {
                         let edge = d.line()?;
                         let position = edge.position + f32::from(step) * 0.05;
                         d.layout
                             .grid
                             .move_divider(edge.divider, Some((position, position)));
                     }
-                    _ if d.locked() || d.preset() => return None,
+                    _ if d.preset() || d.grid().snap.is_some() => return None,
+                    #[cfg(test)]
                     Select(i) if i < d.grid().cells().len() => {
                         if d.first == Some(i) || d.second == Some(i) {
                             d.first = None;
@@ -324,10 +379,12 @@ impl Layouts {
                             d.second = Some(i);
                         }
                     }
+                    #[cfg(test)]
                     Merge if d.layout.grid.merge(d.first?, d.second?) => {
                         d.first = None;
                         d.second = None;
                     }
+                    #[cfg(test)]
                     Split if d.can_split() && d.layout.grid.split(d.first?) => {
                         d.first = None;
                     }
@@ -356,7 +413,6 @@ impl Layouts {
 pub struct Frozen {
     pub(crate) grid: Grid,
     pub name: String,
-    pub locked: bool,
     pub portrait: Option<bool>,
 }
 impl Frozen {
@@ -366,11 +422,13 @@ impl Frozen {
     pub fn cells(&self) -> Vec<Rect> {
         self.grid.cells()
     }
+    pub fn cells_in(&self, width: f32, height: f32) -> Vec<Rect> {
+        self.grid.cells_in(width, height)
+    }
     fn layout(&self, pair: Option<usize>) -> Layout {
         Layout {
             name: self.name.chars().take(12).collect(),
             grid: self.grid.clone(),
-            locked: self.locked,
             portrait: self.portrait,
             pair,
         }
@@ -382,7 +440,6 @@ impl Layouts {
         Frozen {
             grid: l.grid.clone(),
             name: l.name.clone(),
-            locked: l.locked,
             portrait: l.portrait,
         }
     }
@@ -394,7 +451,6 @@ impl Layouts {
             let matches = |id: usize, value: &Frozen| {
                 let entry = &self.entries[id];
                 entry.grid == value.grid
-                    && entry.locked == value.locked
                     && entry.portrait == value.portrait
                     && (entry.name == value.name
                         || id >= PRESETS.len() && entry.name == value.layout(None).name)
@@ -439,10 +495,105 @@ mod tests {
         assert_eq!(moved[2].y, 0.25);
         l.cancel_divider(6, d);
         assert_eq!(l.cells(6), crate::layout::cells(6));
-        l.toggle_lock(6);
-        assert_eq!(l.divider(6, 750., 300., 900., 600.), None);
-        l.move_divider(6, d, 0.8, 0.9);
-        assert_eq!(l.cells(6), crate::layout::cells(6));
+    }
+
+    #[test]
+    fn legacy_lock_is_ignored_and_saved_custom_ids_do_not_move() {
+        let mut old = Layouts::default();
+        old.edit(3, New(3));
+        let custom = old.edit(3, Save).unwrap();
+        let mut value = serde_json::to_value(&old).unwrap();
+        value["entries"][3]["locked"] = true.into();
+        let mut layouts: Layouts = serde_json::from_value(value).unwrap();
+        assert_eq!(layouts, old);
+        assert!(layouts.divider(3, 450., 200., 900., 600.).is_some());
+        let mut combo = serde_json::to_value(old.freeze(custom)).unwrap();
+        combo["locked"] = true.into();
+        let frozen: Frozen = serde_json::from_value(combo).unwrap();
+        for kind in Snap::ALL {
+            let id = layouts.ensure_snap(kind);
+            assert!(id > custom);
+            assert_eq!(layouts.ensure_snap(kind), id);
+            assert_eq!(layouts.name(id), kind.name());
+            assert_eq!(layouts.snap(id), Some(kind));
+            assert_eq!(layouts.cells(id).len(), kind.size().pow(2));
+            assert!(layouts.edges(id).is_empty());
+        }
+        assert!(layouts.valid());
+        assert_eq!(layouts.restore(&frozen, None), Some(custom));
+        assert_eq!(layouts.snap(custom), None);
+        assert!(!serde_json::to_string(&layouts).unwrap().contains("locked"));
+    }
+
+    #[test]
+    fn snap_resize_rejects_occupied_targets_and_releases_units_when_moved_or_shrunk() {
+        for kind in Snap::ALL {
+            let mut layouts = Layouts::default();
+            let id = layouts.ensure_snap(kind);
+            let size = kind.size();
+            let last = size * size - 1;
+            let mut rooms = [false; 16];
+            rooms[0] = true;
+            rooms[last] = true;
+            let before = layouts.clone();
+            for bad in [
+                [size - 2, size - 2, 2, 2],
+                [size, 0, 1, 1],
+                [0, 0, 0, 1],
+                [usize::MAX, 0, 1, 1],
+            ] {
+                assert_eq!(layouts.place_snap(id, 0, bad, rooms), None);
+                assert_eq!(layouts, before);
+            }
+            let swaps = layouts.place_snap(id, 0, [0, 0, 2, 2], rooms).unwrap();
+            assert_eq!(layouts.cells(id).len(), size * size - 3);
+            assert_eq!(swaps.len(), 1);
+            let (tail, other) = swaps[0];
+            assert_eq!(tail, last);
+            rooms.swap(tail, other);
+            let corner = [size - 1, size - 1, 1, 1];
+            assert_eq!(layouts.footprint(id, other), Some(corner));
+            assert!(layouts
+                .place_snap(id, 0, [1, 0, 2, 2], rooms)
+                .unwrap()
+                .is_empty());
+            assert!(layouts.valid());
+            assert!(layouts
+                .place_snap(id, 0, [1, 0, 1, 1], rooms)
+                .unwrap()
+                .is_empty());
+            assert_eq!(layouts.cells(id).len(), size * size);
+            assert_eq!(layouts.footprint(id, 0), Some([1, 0, 1, 1]));
+            assert_eq!(layouts.footprint(id, other), Some(corner));
+            assert!(layouts.valid());
+        }
+    }
+
+    #[test]
+    fn aspect_grid_is_centered_and_stays_16_by_9_after_saving_a_spanning_video() {
+        let mut layouts = Layouts::default();
+        let id = layouts.ensure_snap(Snap::Aspect);
+        let mut rooms = [false; 16];
+        rooms[0] = true;
+        assert!(layouts.place_snap(id, 0, [0, 0, 2, 1], rooms).is_none());
+        layouts.place_snap(id, 0, [0, 0, 3, 3], rooms).unwrap();
+        let frozen: Frozen =
+            serde_json::from_slice(&serde_json::to_vec(&layouts.freeze(id)).unwrap()).unwrap();
+        let mut copy = Layouts::default();
+        let restored = copy.restore(&frozen, None).unwrap();
+        assert_eq!(copy.snap(restored), Some(Snap::Aspect));
+        for (w, h) in [(1280., 744.), (1920., 880.), (390., 790.)] {
+            let board = Snap::Aspect.board(w, h);
+            assert_eq!(board.x, (1. - board.w) / 2.);
+            assert_eq!(board.y, (1. - board.h) / 2.);
+            let cells = copy.cells_in(restored, w, h);
+            assert_eq!(cells, frozen.cells_in(w, h));
+            for r in cells {
+                assert!(((r.w * w - 6.) / (r.h * h - 6.) - 16. / 9.).abs() < 0.0001);
+                assert!(r.x >= -0.0001 && r.y >= -0.0001);
+                assert!(r.x + r.w <= 1.0001 && r.y + r.h <= 1.0001);
+            }
+        }
     }
 
     #[test]
@@ -470,23 +621,12 @@ mod tests {
         assert_eq!(l.pair(id), Some(5));
         assert_eq!(l.pair(5), Some(id));
         assert!(l.valid());
-        for a in [
-            Open,
-            Copy,
-            Pair(5),
-            Select(0),
-            Split,
-            Nudge(-1),
-            Reset,
-            Lock,
-            Nudge(-1),
-        ] {
+        for a in [Open, Copy, Pair(5), Select(0), Split, Nudge(-1), Reset] {
             l.edit(id, a);
         }
         let copy = l.edit(id, Save).unwrap();
         assert_ne!(copy, id);
         assert_eq!(l.cells(copy), l.cells(5));
-        assert!(l.locked(copy));
         assert_eq!(l.cells(id).len(), 7);
         assert_eq!(l.pair(id), None);
         assert_eq!(l.pair(5), Some(copy));

@@ -1,3 +1,4 @@
+use super::snap_drag::GridDrag;
 use super::*;
 use crate::audio::AudioAction;
 use crate::gestures::{drop_target, Command, GestureAction, Motion, Trigger, TRIGGERS};
@@ -62,7 +63,8 @@ enum Target {
     Slot(usize),
     Button(Action),
     Volume(VolumeDrag),
-    Boundary(Option<BorderDrag>),
+    Boundary(BorderDrag),
+    Corner(usize, (bool, bool)),
 }
 
 #[derive(Clone, Copy)]
@@ -318,11 +320,15 @@ impl Viewer {
         )
     }
 
-    fn left_half(&self, i: usize, x: f32, width: f32) -> bool {
+    fn left_half(&self, i: usize, x: f32, width: f32, height: f32) -> bool {
         if self.wall.fullscreen {
             return x < width / 2.;
         }
-        let r = self.wall.rectangles(self.wall.preset)[i];
+        let r = self.wall.layouts.cells_in(
+            self.wall.preset,
+            width,
+            self.wall.content_height(height, self.visible),
+        )[i];
         x < (r.x + r.w / 2.) * width
     }
 
@@ -355,7 +361,12 @@ impl Viewer {
         }
         let (nx, ny) = (x / w, y / self.wall.content_height(h, self.visible));
         self.wall
-            .rectangles(self.wall.preset)
+            .layouts
+            .cells_in(
+                self.wall.preset,
+                w,
+                self.wall.content_height(h, self.visible),
+            )
             .iter()
             .position(|r| nx >= r.x && nx < r.x + r.w && ny >= r.y && ny < r.y + r.h)
     }
@@ -401,20 +412,14 @@ impl Viewer {
             let (w, h) = size(window);
             let h = self.wall.content_height(h, self.visible);
             let layouts = &self.wall.layouts;
-            if let Some(d) = layouts.divider(self.wall.preset, x, y, w, h) {
+            if layouts.snap(self.wall.preset).is_some() && self.wall.slots[i].is_some() {
+                let rect = layouts.cells_in(self.wall.preset, w, h)[i];
+                if let Some(corner) = GridDrag::corner(rect, x, y, w, h) {
+                    return Some(Target::Corner(i, corner));
+                }
+            } else if let Some(d) = layouts.divider(self.wall.preset, x, y, w, h) {
                 let rect = self.wall.rectangles(self.wall.preset)[i];
-                return Some(Target::Boundary(Some(BorderDrag::new(
-                    d,
-                    i,
-                    rect,
-                    x / w,
-                    y / h,
-                ))));
-            }
-            if layouts.locked(self.wall.preset)
-                && layouts.hit_divider(self.wall.preset, x, y, w, h).is_some()
-            {
-                return Some(Target::Boundary(None));
+                return Some(Target::Boundary(BorderDrag::new(d, i, rect, x / w, y / h)));
             }
         }
         Some(Target::Slot(i))
@@ -507,7 +512,7 @@ impl Viewer {
     }
 
     pub(super) fn cancel_contact(&mut self, cx: &mut Context<Self>) {
-        let wake = self.visible || self.divider.is_none();
+        let wake = self.visible || (self.divider.is_none() && self.snap_drag.is_none());
         self.cancel_gesture();
         if wake {
             self.wake(cx);
@@ -548,6 +553,7 @@ impl Viewer {
         self.gesture.adjustment = None;
         self.gesture.feedback = None;
         self.drag = None;
+        self.snap_drag = None;
         if let Some(d) = self.divider.take() {
             self.wall
                 .layouts
@@ -661,18 +667,24 @@ impl Viewer {
         self.gesture.pending = None;
         let binding = |t| self.wall.bindings.get(self.wall.fullscreen, t);
         match press.target {
-            Target::Boundary(d) => {
-                if binding(Trigger::Divider) == Command::Resize {
-                    self.divider = d;
-                    if self.divider.is_some() {
-                        cx.notify();
-                        return;
-                    }
-                }
+            Target::Boundary(d) if binding(Trigger::Divider) == Command::Resize => {
+                self.divider = Some(d);
+                cx.notify();
+                return;
+            }
+            Target::Corner(i, corner) if binding(Trigger::Divider) == Command::Resize => {
+                self.snap_drag = GridDrag::new(&self.wall, i, Some(corner));
+                cx.notify();
+                return;
             }
             Target::Slot(i) if self.wall.slots[i].is_some() => {
                 let cmd = binding(Trigger::Hold);
                 if cmd == Command::Move {
+                    if let Some(drag) = GridDrag::new(&self.wall, i, None) {
+                        self.snap_drag = Some(drag);
+                        cx.notify();
+                        return;
+                    }
                     self.drag = Some((i, Some(i)));
                 } else {
                     self.run_command(i, cmd, cx);
@@ -770,7 +782,7 @@ impl Viewer {
             if let Target::Slot(i) = target {
                 initial = match self.wall.bindings.get(
                     self.wall.fullscreen,
-                    if self.left_half(i, x, w) {
+                    if self.left_half(i, x, w, h) {
                         Trigger::Left
                     } else {
                         Trigger::Right
@@ -794,6 +806,28 @@ impl Viewer {
             return;
         }
         let ended = e.phase == TouchPhase::Ended;
+        if let Some(mut drag) = self.snap_drag.take() {
+            let on_wall = self.slot_at(e.position, window).is_some();
+            drag.update(
+                &self.wall,
+                e,
+                w,
+                self.wall.content_height(h, self.visible),
+                on_wall,
+            );
+            if ended {
+                if drag.commit(&mut self.wall) {
+                    self.persist();
+                }
+                if self.visible {
+                    self.wake(cx);
+                }
+            } else {
+                self.snap_drag = Some(drag);
+            }
+            cx.notify();
+            return;
+        }
         if let Some(drag) = self.divider {
             let h = self.wall.content_height(h, self.visible);
             let (x, y) = drag.position(x / w, y / h);
@@ -857,13 +891,18 @@ impl Viewer {
                 let height = if self.wall.fullscreen {
                     h
                 } else {
-                    (self.wall.rectangles(self.wall.preset)[i].h
+                    (self.wall.layouts.cells_in(
+                        self.wall.preset,
+                        w,
+                        self.wall.content_height(h, self.visible),
+                    )[i]
+                        .h
                         * self.wall.content_height(h, self.visible))
                     .max(180.)
                 };
                 let value = (press.initial + (sy - y) * 1.4 / height).clamp(0., 1.);
                 let pct = (value * 100.).round() as u8;
-                let trigger = if self.left_half(i, sx, w) {
+                let trigger = if self.left_half(i, sx, w, h) {
                     Trigger::Left
                 } else {
                     Trigger::Right
@@ -891,7 +930,7 @@ impl Viewer {
         }
         if press.movement == Motion::Pending {
             match press.target {
-                Target::Slot(i) => {
+                Target::Slot(i) | Target::Corner(i, _) => {
                     self.wall_tap(i, e.position, cx);
                     return;
                 }
