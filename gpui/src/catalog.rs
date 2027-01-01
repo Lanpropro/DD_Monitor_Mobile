@@ -229,6 +229,10 @@ pub struct Catalog {
     pub view: View,
     pub columns: usize,
     pub details: bool,
+    #[serde(default)]
+    pub hide_avatar: bool,
+    #[serde(default)]
+    pub show_identity: bool,
     pub group: Group,
     pub status: Status,
     pub sort: Sort,
@@ -249,6 +253,8 @@ impl Default for Catalog {
             view: View::Cover,
             columns: 0,
             details: true,
+            hide_avatar: false,
+            show_identity: false,
             group: Group::All,
             status: Status::All,
             sort: Sort::Added,
@@ -754,6 +760,7 @@ mod tests {
             assert_eq!(c.groups[1], "赛场");
             assert_eq!(c.view, View::List);
             assert!(c.picker_live && c.details && c.columns == 3);
+            assert!(!c.hide_avatar && !c.show_identity);
             let e = &c.entries[0];
             assert!(e.special && e.pinned && e.folder == 1 && e.visits == 7);
             assert_eq!(e.rule, Default::default());

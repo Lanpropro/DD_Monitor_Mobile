@@ -357,7 +357,7 @@ impl Viewer {
     }
 
     pub(super) fn desktop_overlay(&self, root: Div, cx: &Context<Self>) -> Div {
-        if let Some(p) = self.desktop.prompt.as_ref() {
+        if let Some(p) = self.desktop.prompt.as_ref().filter(|p| !p.inline) {
             return root.child(self.prompt_overlay(p, cx));
         }
         root.when_some(self.desktop.message.clone(), |root, message| {

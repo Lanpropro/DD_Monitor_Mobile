@@ -168,6 +168,10 @@ impl Viewer {
         }
     }
     fn prompt_follow(&mut self, input: Input) {
+        #[cfg(target_os = "windows")]
+        if input == Input::Search {
+            return self.start_search();
+        }
         let (title, hint, value, submit, limit) = match input {
             Input::Search => (
                 "搜索关注",
@@ -200,7 +204,17 @@ impl Viewer {
             ),
         };
         let token = self.follows.request(Request::Text(input));
-        crate::video_bridge::command(&json!({"token":token,"title":title,"hint":hint,"value":value,"submit":submit,"limit":limit}).to_string())
+        let request = json!({"token":token,"title":title,"hint":hint,"value":value,"submit":submit,"limit":limit});
+        #[cfg(target_os = "android")]
+        let request = if input == Input::Search {
+            let mut request = request;
+            request["searchBounds"] = json!(self.list.search_bounds.get());
+            request["light"] = json!(self.wall.profile.prefs.light);
+            request
+        } else {
+            request
+        };
+        crate::video_bridge::command(&request.to_string())
     }
     fn text_follow(&mut self, input: Input, value: &str) {
         match input {
@@ -224,7 +238,8 @@ impl Viewer {
             }
             Input::Search => {
                 self.follows.query = value.into();
-                self.refilter()
+                self.refilter();
+                return;
             }
             Input::PickerSearch => {
                 self.follows.release_picker();
@@ -253,6 +268,15 @@ impl Viewer {
     pub(super) fn follow_event(&mut self, token: usize, data: &str, cx: &mut Context<Self>) {
         if token > 2_000_000_000 {
             self.photos.borrow_mut().receive(token, data, cx);
+            return;
+        }
+        if let Some(query) = data.strip_prefix("search:") {
+            if matches!(
+                self.follows.requests.get(&token),
+                Some(Request::Text(Input::Search))
+            ) {
+                self.text_follow(Input::Search, query);
+            }
             return;
         }
         let Some(request) = self.follows.requests.remove(&token) else {
@@ -532,6 +556,23 @@ impl Viewer {
                 self.close_follow();
                 filter = true
             }
+            F::Import => {
+                self.wall.act(Action::Page(Page::Mine));
+                self.wall.act(Action::Profile(Edit::Open(
+                    crate::profile::Section::Accounts,
+                )));
+            }
+            F::ToggleFilters => self.follows.filters_open = !self.follows.filters_open,
+            F::WatchCandidate => {
+                if let Some(room) = &self.follows.candidate {
+                    if let Some(slot) = self.wall.room_slot(room.id) {
+                        self.show_follow(Panel::Locate(slot));
+                    } else {
+                        self.follows.direct = true;
+                        self.show_follow(Panel::Place);
+                    }
+                }
+            }
             F::Add if self.follows.unreadable => {
                 self.fail_follow("无法读取本地关注，已保留原文件，请先重试")
             }
@@ -569,9 +610,10 @@ impl Viewer {
             F::ClearSearch => {
                 self.follows.clear_search();
                 self.anchor.set(None);
-                self.list.scroll_to_item_strict(0, ScrollStrategy::Top);
+                self.list.state.scroll_to(ListOffset::default());
             }
             F::Reset => {
+                self.follows.data.sort = catalog::Sort::Added;
                 self.follows.reset();
                 filter = true
             }
@@ -583,7 +625,9 @@ impl Viewer {
                 }
                 self.follows.data.group = g;
                 filter = true;
-                self.close_follow()
+                if self.follows.panel.is_some() {
+                    self.close_follow()
+                }
             }
             F::Status(s) => {
                 self.follows.data.status = s;
@@ -601,15 +645,17 @@ impl Viewer {
                 };
                 filter = true
             }
-            F::View(v) => {
+            F::Columns(n) => {
                 self.remember_anchor();
-                self.follows.data.view = v;
+                self.follows.data.columns = n;
                 save = true
             }
-            F::Columns(delta) => {
-                self.remember_anchor();
-                let n = self.follows.data.columns as i32;
-                self.follows.data.columns = (n + delta).clamp(0, 8) as usize;
+            F::Avatar => {
+                self.follows.data.hide_avatar = !self.follows.data.hide_avatar;
+                save = true
+            }
+            F::Identity => {
+                self.follows.data.show_identity = !self.follows.data.show_identity;
                 save = true
             }
             F::Details => {
@@ -800,6 +846,13 @@ impl Viewer {
                     && self.follows.multi =>
             {
                 self.follow_action(F::Clear)
+            }
+            Action::Back
+                if self.wall.page == Page::Follows
+                    && self.wall.overlay.is_none()
+                    && self.follows.filters_open =>
+            {
+                self.follow_action(F::ToggleFilters)
             }
             Action::Back if self.wall.overlay.is_none() && self.follows.target.is_some() => {
                 self.follow_action(F::CancelTarget)

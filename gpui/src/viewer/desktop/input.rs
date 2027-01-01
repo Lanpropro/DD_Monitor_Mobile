@@ -5,6 +5,8 @@ use std::ops::Range;
 
 #[derive(Deserialize)]
 pub(in crate::viewer) struct Prompt {
+    #[serde(skip)]
+    pub(super) inline: bool,
     token: Option<usize>,
     title: String,
     #[serde(default)]
@@ -26,6 +28,15 @@ impl Prompt {
         }
         input.selected = 0..input.len();
         Some(input)
+    }
+    fn display(&self) -> String {
+        let cursor = self.byte(self.selected.end);
+        let start = self.value[..cursor]
+            .char_indices()
+            .rev()
+            .nth(18)
+            .map_or(0, |(i, _)| i);
+        format!("{}│{}", &self.value[start..cursor], &self.value[cursor..])
     }
     fn len(&self) -> usize {
         self.value.encode_utf16().count()
@@ -62,10 +73,79 @@ impl Prompt {
 }
 
 impl Viewer {
+    pub(in crate::viewer) fn search_active(&self) -> bool {
+        self.desktop.prompt.as_ref().is_some_and(|p| p.inline)
+    }
+
+    pub(in crate::viewer) fn start_search(&mut self) {
+        if self.desktop.prompt.is_some() {
+            return;
+        }
+        let value = self.follows.query.clone();
+        let end = value.encode_utf16().count();
+        self.desktop.prompt = Some(Prompt {
+            inline: true,
+            token: None,
+            title: String::new(),
+            hint: String::new(),
+            value,
+            limit: 80,
+            selected: end..end,
+            marked: None,
+        });
+    }
+
+    fn sync_search(&mut self) {
+        if let Some(p) = &self.desktop.prompt {
+            if p.inline && p.marked.is_none() && self.follows.query != p.value {
+                self.follows.query.clone_from(&p.value);
+                self.refilter();
+            }
+        }
+    }
+
+    pub(in crate::viewer) fn search_field(&self, field: Div, t: Theme, cx: &Context<Self>) -> Div {
+        let Some(p) = self.desktop.prompt.as_ref().filter(|p| p.inline) else {
+            return field;
+        };
+        let focus = self.desktop.focus.clone();
+        let entity = cx.entity();
+        div()
+            .relative()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .items_center()
+            .h(px(44.))
+            .child(
+                follows::clipped(p.display(), 14., t.text)
+                    .when(!p.selected.is_empty(), |n| n.bg(rgb(t.selected))),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, w, cx| {
+                        w.handle_input(&focus, ElementInputHandler::new(b, entity), cx)
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                if v.search_active() {
+                    v.finish_prompt(true, cx)
+                }
+            }))
+    }
+
     fn finish_prompt(&mut self, accept: bool, cx: &mut Context<Self>) {
         let Some(input) = self.desktop.prompt.take() else {
             return;
         };
+        if input.inline {
+            cx.notify();
+            return;
+        }
         if let Some(token) = input.token {
             video_bridge::reply(
                 token,
@@ -136,6 +216,7 @@ impl Viewer {
             }
             _ => return,
         }
+        self.sync_search();
         w.notify_text_input_changed(&self.desktop.focus);
         cx.notify();
     }
@@ -162,16 +243,7 @@ impl Viewer {
                     v.finish_prompt(accept, cx)
                 }))
         };
-        let cursor = p.byte(p.selected.end);
-        let before = p.value[..cursor]
-            .chars()
-            .rev()
-            .take(19)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<String>();
-        let text = format!("{}│{}", before, &p.value[cursor..]);
+        let text = p.display();
         div()
             .absolute()
             .left_0()
@@ -279,6 +351,7 @@ impl EntityInputHandler for Viewer {
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(input) = &mut self.desktop.prompt {
             input.marked = None;
+            self.sync_search();
             cx.notify()
         }
     }
@@ -291,6 +364,7 @@ impl EntityInputHandler for Viewer {
     ) {
         if let Some(input) = &mut self.desktop.prompt {
             input.replace(r, s);
+            self.sync_search();
             w.notify_text_input_changed(&self.desktop.focus);
             cx.notify();
         }

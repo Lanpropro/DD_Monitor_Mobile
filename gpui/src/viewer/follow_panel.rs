@@ -1,7 +1,7 @@
 use super::follows::{button, clipped, elapsed, identity, state};
 use super::*;
 use crate::{
-    catalog::{Group, Sort, Status},
+    catalog::Group,
     following::{Input, Panel},
     placement::Destination as Dest,
 };
@@ -15,7 +15,6 @@ impl Viewer {
         let width = (w - 42.).min(match p {
             Panel::Picker => 510.,
             Panel::Place => 714.,
-            Panel::Filters => 622.,
             _ => 536.,
         });
         let inner = width - 40.;
@@ -28,7 +27,7 @@ impl Viewer {
                 .gap(px(8.))
                 .flex_shrink_0()
         };
-        let mut footer = row().justify_end();
+        let mut footer = row().justify_end().flex_wrap();
         let glyph = |name, title: &'static str, action, selected| {
             glyph_button(name, title, Action::Follow(action), selected, t, cx)
         };
@@ -189,14 +188,10 @@ impl Viewer {
             }
             Panel::Candidate => {
                 let r = f.candidate.as_ref().unwrap();
-                title = if f.direct {
-                    if f.target.is_some() {
-                        "确认放入直播墙"
-                    } else {
-                        "核对直播间"
-                    }
+                title = if f.direct && f.target.is_some() {
+                    "确认放入直播墙"
                 } else {
-                    "添加本地关注"
+                    "核对直播间"
                 }
                 .into();
                 body = body.child(card(r));
@@ -210,6 +205,9 @@ impl Viewer {
                     for i in 0..c.groups.len() {
                         body = body.child(group_row(i, F::Folder(i), i == f.folder))
                     }
+                }
+                if !f.direct && self.wall.page == Page::Follows {
+                    footer = footer.child(b("直接观看", F::WatchCandidate, false));
                 }
                 footer = footer.child(b("取消", F::Dismiss, false)).child(b(
                     if f.direct {
@@ -322,92 +320,6 @@ impl Viewer {
                     F::Pick(i),
                     true,
                 ))
-            }
-            Panel::Filters => {
-                title = "筛选与显示".into();
-                let mut r = row()
-                    .flex_wrap()
-                    .child(label("状态", 14., t.muted).w(px(56.)));
-                for (name, s) in [
-                    ("全部", Status::All),
-                    ("直播中", Status::Live),
-                    ("未开播", Status::Offline),
-                    ("未知", Status::Unknown),
-                ] {
-                    r = r.child(b(name, F::Status(s), s == c.status))
-                }
-                body = body.child(r).child(
-                    row()
-                        .child(label("平台", 14., t.muted).w(px(56.)))
-                        .child(b("全部平台", F::Platform(false), c.platform.is_empty()))
-                        .child(b("B 站", F::Platform(true), !c.platform.is_empty())),
-                );
-                let mut order = row()
-                    .flex_wrap()
-                    .child(label("排序", 14., t.muted).w(px(56.)));
-                for (name, s) in [
-                    ("添加", Sort::Added),
-                    ("名称", Sort::Name),
-                    ("开播", Sort::Started),
-                    ("时长", Sort::Duration),
-                    ("频率", Sort::Frequency),
-                ] {
-                    order = order.child(b(name, F::Sort(s), s == c.sort))
-                }
-                body = body
-                    .child(order)
-                    .child(
-                        row()
-                            .child(label("列数", 14., t.muted).w(px(56.)))
-                            .child(glyph("minus", "减少列数", F::Columns(-1), false))
-                            .child(
-                                label(
-                                    if c.columns == 0 {
-                                        "自动".into()
-                                    } else {
-                                        format!("{} 列", c.columns)
-                                    },
-                                    15.,
-                                    t.text,
-                                )
-                                .w(px(60.)),
-                            )
-                            .child(glyph("plus", "增加列数", F::Columns(1), false))
-                            .when(inner >= 480., |v| {
-                                v.child(label("按可用宽度调整，列表固定单列", 13., t.muted))
-                            }),
-                    )
-                    .child(
-                        row()
-                            .child(label("信息", 14., t.muted).w(px(56.)))
-                            .child(glyph(
-                                "eye",
-                                if c.details {
-                                    "隐藏详细信息"
-                                } else {
-                                    "显示详细信息"
-                                },
-                                F::Details,
-                                c.details,
-                            ))
-                            .child(tap(
-                                label(
-                                    if c.details {
-                                        "显示详细信息"
-                                    } else {
-                                        "仅显示摘要"
-                                    },
-                                    14.,
-                                    t.text,
-                                )
-                                .h(px(48.)),
-                                Action::Follow(F::Details),
-                                cx,
-                            )),
-                    );
-                footer = footer
-                    .child(glyph("reset", "清除筛选", F::Reset, false))
-                    .child(b("完成", F::Dismiss, true))
             }
             Panel::Groups | Panel::Move => {
                 title = if p == Panel::Move {

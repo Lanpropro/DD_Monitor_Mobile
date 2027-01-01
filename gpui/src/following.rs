@@ -1,5 +1,5 @@
 use crate::{
-    catalog::{self, Catalog, Group, Room, Sort, Status, View},
+    catalog::{self, Catalog, Group, Room, Sort, Status},
     model::Wall,
     placement::{canonical, Plan, Target},
 };
@@ -27,7 +27,6 @@ pub enum Panel {
     Replace(Target),
     Batch,
     Assign(usize),
-    Filters,
     Groups,
     Move,
     Remove,
@@ -44,6 +43,9 @@ pub enum FollowAction {
     PauseHistory,
     ClearHistory,
     Add,
+    Import,
+    ToggleFilters,
+    WatchCandidate,
     Open(Panel),
     Prompt(Input),
     Refresh,
@@ -54,8 +56,9 @@ pub enum FollowAction {
     Status(Status),
     Sort(Sort),
     Platform(bool),
-    View(View),
-    Columns(i32),
+    Columns(usize),
+    Avatar,
+    Identity,
     Details,
     Folder(usize),
     Special(usize),
@@ -88,6 +91,12 @@ pub enum Request {
     History(usize),
     VerifyImport(Vec<usize>),
 }
+#[derive(Debug, PartialEq)]
+pub struct CoverRow {
+    pub heading: Option<String>,
+    pub ids: Vec<usize>,
+}
+
 #[derive(Default)]
 pub struct Following {
     pub data: Catalog,
@@ -95,6 +104,7 @@ pub struct Following {
     pub picker_query: String,
     held_picker: Option<Vec<usize>>,
     pub visible: Vec<usize>,
+    pub filters_open: bool,
     pub multi: bool,
     pub selected: Vec<usize>,
     pub panel: Option<Panel>,
@@ -147,6 +157,24 @@ impl Following {
         self.token = self.token % 2_000_000_000 + 1;
         self.requests.insert(self.token, kind);
         self.token
+    }
+    // Preserve catalog order inside each folder, including pinned entries.
+    pub fn cover_rows(&self, ids: &[usize], columns: usize) -> Vec<CoverRow> {
+        let mut groups = vec![Vec::new(); self.data.groups.len()];
+        for &id in ids {
+            groups[self.data.entries[id].folder].push(id);
+        }
+        let mut rows = Vec::new();
+        for (folder, group) in groups.into_iter().enumerate() {
+            for (n, row) in group.chunks(columns).enumerate() {
+                rows.push(CoverRow {
+                    heading: (n == 0)
+                        .then(|| format!("{}  ·  {}", self.data.groups[folder], group.len())),
+                    ids: row.to_vec(),
+                });
+            }
+        }
+        rows
     }
     pub fn filter(&mut self) {
         self.visible = self.data.filtered(&self.query)
@@ -384,6 +412,25 @@ mod tests {
         f
     }
     #[test]
+    fn covers_keep_folder_order_and_skip_empty_groups() {
+        let mut f = sample();
+        f.data.add_group("空组").unwrap();
+        let games = f.data.add_group("游戏").unwrap();
+        f.data.move_to(&[1], games);
+        let rows = f.cover_rows(&[1, 2, 0], 1);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].ids, [2]);
+        assert_eq!(rows[1].ids, [0]);
+        assert!(rows[0].heading.is_some() && rows[1].heading.is_none());
+        assert_eq!(rows[2].heading.as_deref(), Some("游戏  ·  1"));
+        f.data.status = Status::Live;
+        f.data.group = Group::Folder(games);
+        f.query = "主播".into();
+        f.filter();
+        assert_eq!(f.cover_rows(&f.visible, 4), rows[2..]);
+        assert!(f.cover_rows(&[], 4).is_empty());
+    }
+    #[test]
     fn clearing_search_keeps_other_filters_and_batch_order() {
         let mut f = sample();
         f.toggle(1);
@@ -409,6 +456,7 @@ mod tests {
         f.toggle(2);
         f.toggle(2);
         f.query = "zb".into();
+        use crate::catalog::View;
         for v in [View::List, View::Avatar, View::Compact, View::Cover] {
             f.data.view = v;
             f.filter();
