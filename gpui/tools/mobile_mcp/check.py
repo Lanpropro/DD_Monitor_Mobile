@@ -65,10 +65,12 @@ async def main():
         assert placed["page"] == "Wall" and placed["slots"][0] == 1003
 
         await b("open_page", name="follows")
-        assert (await b("tap", x=1118, y=93))["input"]
+        assert (await b("tap", x=72, y=93))["input"]
         assert not (await b("back"))["input"]
-        assert (await b("tap", x=1118, y=93))["input"]
-        assert (await b("submit_text", value="游戏"))["follows"]["groups"][-1] == "游戏"
+        assert (await b("tap", x=72, y=93))["input"]
+        created = (await b("submit_text", value="游戏"))["follows"]
+        assert created["groups"][-1] == "游戏" and created["group"] == {"Folder": 1}
+        assert (await b("tap", x=155, y=93))["follows"]["group"] == "All"
         assert (await b("tap", x=1185, y=93))["page"] == "Mine"
         assert (await b("tap", x=1156, y=145))["follows"]["columns"] == 5
         assert not (await b("tap", x=1217, y=401))["follows"]["platform_icon"]

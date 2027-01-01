@@ -815,7 +815,23 @@ impl Viewer {
             .flex()
             .items_center()
             .track_scroll(&self.list.groups)
-            .overflow_x_scroll();
+            .overflow_x_scroll()
+            .child(tool(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(48.))
+                    .px(px(13.))
+                    .gap(px(5.))
+                    .flex_shrink_0()
+                    .min_w(px(48.))
+                    .justify_center()
+                    .child(icon("folder", 18., t.muted))
+                    .when(width >= 500., |b| b.child(label("新建分组", 14., t.muted))),
+                "新建分组",
+                Action::Follow(F::Prompt(Input::Folder)),
+                cx,
+            ));
         let groups = [(Group::All, "全部"), (Group::Special, "特别关注")]
             .into_iter()
             .chain(
@@ -852,22 +868,6 @@ impl Viewer {
             .flex()
             .items_center()
             .child(tabs)
-            .child(tool(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(48.))
-                    .px(px(9.))
-                    .gap(px(5.))
-                    .flex_shrink_0()
-                    .min_w(px(48.))
-                    .justify_center()
-                    .child(icon("folder", 18., t.accent))
-                    .when(width >= 500., |b| b.child(label("新建分组", 14., t.accent))),
-                "新建分组",
-                Action::Follow(F::Prompt(Input::Folder)),
-                cx,
-            ))
             .when(f.target.is_none() && !f.multi, |bar| {
                 bar.child(glyph_button(
                     "settings",
