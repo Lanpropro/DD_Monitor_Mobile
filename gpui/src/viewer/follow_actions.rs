@@ -257,6 +257,7 @@ impl Viewer {
                 if self.follows.panel == Some(Panel::Candidate) {
                     self.follows.folder = group
                 } else if self.follows.panel != Some(Panel::Move) {
+                    self.follows.sort_open = None;
                     self.follows.data.group = Group::Folder(group);
                     self.refilter();
                     self.close_follow()
@@ -430,6 +431,7 @@ impl Viewer {
             if let Some(room) = self.follows.candidate.take().filter(|r| r.id == id) {
                 self.follows.remember_direct(room);
             }
+            self.follows.watching.select(&self.follows.data, id);
             self.follows.data.apply_defaults(&mut self.wall, previous)
         }
         self.placed(result)
@@ -497,6 +499,9 @@ impl Viewer {
                     let previous = self.wall.generation;
                     let result = self.wall.commit_plan(&plan);
                     if result.is_ok() {
+                        for &(id, _) in &plan.rows {
+                            self.follows.watching.select(&self.follows.data, id);
+                        }
                         self.follows.data.apply_defaults(&mut self.wall, previous)
                     }
                     self.placed(result)
@@ -550,11 +555,19 @@ impl Viewer {
             }
             F::ClearHistory => {
                 self.follows.data.clear_history();
+                self.follows.watching = Default::default();
                 self.follows
                     .requests
                     .retain(|_, r| !matches!(r, Request::History(_)));
                 self.close_follow();
                 filter = true
+            }
+            F::Display => {
+                self.wall.act(Action::Page(Page::Mine));
+                self.wall.act(Action::Profile(Edit::Open(
+                    crate::profile::Section::Settings,
+                )));
+                self.wall.act(Action::Profile(Edit::Detail(5)));
             }
             F::Import => {
                 self.wall.act(Action::Page(Page::Mine));
@@ -562,7 +575,13 @@ impl Viewer {
                     crate::profile::Section::Accounts,
                 )));
             }
-            F::ToggleFilters => self.follows.filters_open = !self.follows.filters_open,
+            F::ToggleFilters => {
+                self.follows.filters_open = !self.follows.filters_open;
+            }
+            F::ToggleSort(folder) => {
+                self.follows.sort_open = (self.follows.sort_open != Some(folder)).then_some(folder);
+                self.list.state.remeasure();
+            }
             F::WatchCandidate => {
                 if let Some(room) = &self.follows.candidate {
                     if let Some(slot) = self.wall.room_slot(room.id) {
@@ -584,7 +603,11 @@ impl Viewer {
                 self.prompt_follow(Input::Room)
             }
             F::Prompt(input) => self.prompt_follow(input),
-            F::Refresh => self.refresh_follows(),
+            F::Refresh => {
+                self.follows.data.refresh_scores();
+                self.refresh_order();
+                self.refresh_follows()
+            }
             F::Retry => {
                 if self.follows.panel == Some(Panel::RetryRoom) {
                     let direct = self.follows.direct;
@@ -613,7 +636,6 @@ impl Viewer {
                 self.list.state.scroll_to(ListOffset::default());
             }
             F::Reset => {
-                self.follows.data.sort = catalog::Sort::Added;
                 self.follows.reset();
                 filter = true
             }
@@ -623,6 +645,7 @@ impl Viewer {
                     self.wall.page = Page::Follows;
                     self.wall.all_follows = true;
                 }
+                self.follows.sort_open = None;
                 self.follows.data.group = g;
                 filter = true;
                 if self.follows.panel.is_some() {
@@ -633,17 +656,38 @@ impl Viewer {
                 self.follows.data.status = s;
                 filter = true
             }
-            F::Sort(s) => {
-                self.follows.data.sort = s;
+            F::Sort(folder, mode) => {
+                self.remember_anchor();
+                if mode == catalog::Sort::Frequent {
+                    self.follows.data.refresh_scores();
+                }
+                self.follows.data.set_sort(folder, mode);
+                self.follows.sort_open = None;
+                self.list.state.remeasure();
+                self.follows.filter();
+                save = true
+            }
+            F::Freeze(folder) => {
+                self.follows.data.fix_order(folder, None);
+                self.follows.sort_open = None;
+                self.list.state.remeasure();
+                self.follows.filter();
+                save = true
+            }
+            F::Platform(i) => {
+                self.follows.data.platform = i
+                    .and_then(|i| self.follows.data.entries.get(i))
+                    .map(|e| e.room.platform.clone())
+                    .unwrap_or_default();
                 filter = true
             }
-            F::Platform(bili) => {
-                self.follows.data.platform = if bili {
-                    BILI.to_string()
-                } else {
-                    String::new()
-                };
+            F::ClearFilters => {
+                self.follows.clear_filters();
                 filter = true
+            }
+            F::PlatformIcon => {
+                self.follows.data.hide_platform = !self.follows.data.hide_platform;
+                save = true
             }
             F::Columns(n) => {
                 self.remember_anchor();
@@ -689,11 +733,6 @@ impl Viewer {
             F::Manage => {
                 self.follows.multi = true;
                 self.wall.all_follows = true
-            }
-            F::Hold(i) => {
-                self.follows.multi = true;
-                self.wall.all_follows = true;
-                self.follows.toggle(i)
             }
             F::Clear => self.follows.clear(),
             F::Pick(i) => self.choose_room(i),
@@ -796,6 +835,7 @@ impl Viewer {
                 save = true
             }
             F::CommitDelete(i) => {
+                self.follows.sort_open = None;
                 self.follows.data.delete_group(i);
                 self.monitor.scope = 0;
                 self.monitor.page = 0;
@@ -831,6 +871,17 @@ impl Viewer {
         }
     }
     pub(super) fn route_follow(&mut self, action: Action) -> bool {
+        if self.list.press.cancel() && action == Action::Back {
+            return true;
+        }
+        if action == Action::Back
+            && self.wall.page == Page::Follows
+            && self.wall.overlay.is_none()
+            && self.follows.sort_open.take().is_some()
+        {
+            self.list.state.remeasure();
+            return true;
+        }
         match action {
             Action::Follow(f) => self.follow_action(f),
             Action::Place(slot) if self.wall.overlay == Some(Overlay::Follow) => {
@@ -860,6 +911,7 @@ impl Viewer {
             #[cfg(feature = "developer-tools")]
             Action::Trial(_) => return self.route_follow(Action::Page(Page::Wall)),
             Action::Page(_) => {
+                self.follows.sort_open = None;
                 self.follows.cancel_target();
                 self.follows.clear();
                 self.follows.message.clear();

@@ -1,3 +1,4 @@
+pub(crate) mod frequent;
 use crate::{
     catalog::{Catalog, Room},
     following::BILI,
@@ -80,6 +81,7 @@ impl Catalog {
         self.history.recent.clear();
         for entry in &mut self.entries {
             entry.visits = 0;
+            entry.score = Default::default();
         }
     }
 }

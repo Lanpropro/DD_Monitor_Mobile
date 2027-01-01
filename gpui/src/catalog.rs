@@ -134,9 +134,13 @@ pub struct Entry {
     pub room: Room,
     pub folder: usize,
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rank: Option<usize>,
     pub special: bool,
     pub note: String,
     pub visits: u64,
+    #[serde(default)]
+    pub(crate) score: crate::history::frequent::Score,
     #[serde(default)]
     pub rule: crate::monitor::Rule,
     // Derived only when the record changes. No transliteration on scroll or per keystroke.
@@ -206,6 +210,12 @@ pub enum Status {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sort {
+    Custom,
+    Live,
+    Frequent,
+    Offline,
+    Imported,
+    // Older rosters stored a single sort for every folder.
     Added,
     Name,
     Started,
@@ -236,6 +246,10 @@ pub struct Catalog {
     pub group: Group,
     pub status: Status,
     pub sort: Sort,
+    #[serde(default)]
+    folder_sort: std::collections::BTreeMap<String, Sort>,
+    #[serde(default)]
+    pub hide_platform: bool,
     pub platform: String,
     pub picker_live: bool,
 }
@@ -257,7 +271,9 @@ impl Default for Catalog {
             show_identity: false,
             group: Group::All,
             status: Status::All,
-            sort: Sort::Added,
+            sort: Sort::Custom,
+            folder_sort: Default::default(),
+            hide_platform: false,
             platform: String::new(),
             picker_live: false,
         }
@@ -289,8 +305,10 @@ impl Catalog {
             folder,
             special: false,
             pinned: false,
+            rank: None,
             note: String::new(),
             visits: 0,
+            score: Default::default(),
             rule: Default::default(),
             search: String::new(),
         };
@@ -348,12 +366,15 @@ impl Catalog {
             }
         };
         for entry in &mut self.entries {
+            if entry.folder == folder {
+                entry.rank = None;
+            }
             entry.folder = remap(entry.folder);
         }
         if let Group::Folder(id) = self.group {
             self.group = Group::Folder(remap(id));
         }
-        self.groups.remove(folder);
+        self.folder_sort.remove(&self.groups.remove(folder));
         true
     }
 
@@ -362,6 +383,9 @@ impl Catalog {
             return false;
         }
         for &i in indices {
+            if self.entries[i].folder != folder {
+                self.entries[i].rank = None;
+            }
             self.entries[i].folder = folder;
         }
         true
@@ -392,6 +416,15 @@ impl Catalog {
         }
     }
 
+    pub fn has_platform_filter(&self) -> bool {
+        !self.platform.is_empty()
+            || self.entries.first().is_some_and(|first| {
+                self.entries
+                    .iter()
+                    .any(|e| e.room.platform != first.room.platform)
+            })
+    }
+
     pub fn filtered(&self, query: &str) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         let mut indices: Vec<_> = (0..self.entries.len())
@@ -415,30 +448,86 @@ impl Catalog {
                     && e.search.contains(&query)
             })
             .collect();
-        let entry = |&i: &usize| &self.entries[i];
-        let sort = if self.group == Group::Frequent && self.sort == Sort::Added {
-            Sort::Frequency
-        } else {
-            self.sort
-        };
-        match sort {
-            Sort::Added => indices.reverse(),
-            Sort::Name => indices.sort_by_cached_key(|i| entry(i).room.name.to_lowercase()),
-            Sort::Frequency => indices.sort_by_key(|i| Reverse(entry(i).visits)),
-            Sort::Started | Sort::Duration => indices.sort_by_key(|i| {
+        indices.sort_by_key(|&i| self.entries[i].folder);
+        for group in indices.chunk_by_mut(|&a, &b| self.entries[a].folder == self.entries[b].folder)
+        {
+            self.order_group(group);
+        }
+        indices
+    }
+
+    pub fn folder_sort(&self, folder: usize) -> Sort {
+        self.folder_sort
+            .get(&self.groups[folder])
+            .copied()
+            .unwrap_or(self.sort)
+    }
+
+    pub fn set_sort(&mut self, folder: usize, sort: Sort) {
+        self.folder_sort.insert(self.groups[folder].clone(), sort);
+    }
+
+    fn order_group(&self, ids: &mut [usize]) {
+        let Some(&first) = ids.first() else { return };
+        let entry = |i: usize| &self.entries[i];
+        let mode = self.folder_sort(entry(first).folder);
+        // Import order is the immutable entry index. Ties in other modes follow custom order.
+        ids.sort_by_key(|&i| (!entry(i).pinned, entry(i).rank.unwrap_or(usize::MAX), i));
+        let start = ids.partition_point(|&i| entry(i).pinned);
+        let rest = &mut ids[start..];
+        match mode {
+            Sort::Custom => (),
+            Sort::Imported => rest.sort_unstable(),
+            Sort::Live => rest.sort_by_key(|&i| entry(i).room.live != Some(true)),
+            Sort::Offline => rest.sort_by_key(|&i| entry(i).room.live != Some(false)),
+            Sort::Frequent => rest.sort_by(|&a, &b| {
+                let (a, b) = (entry(a), entry(b));
+                (a.room.live != Some(true))
+                    .cmp(&(b.room.live != Some(true)))
+                    .then_with(|| b.score.displayed.total_cmp(&a.score.displayed))
+            }),
+            Sort::Added => rest.sort_by_key(|&i| Reverse(i)),
+            Sort::Name => rest.sort_by_cached_key(|&i| entry(i).room.name.to_lowercase()),
+            Sort::Frequency => rest.sort_by_key(|&i| Reverse(entry(i).visits)),
+            Sort::Started | Sort::Duration => rest.sort_by_key(|&i| {
                 let room = &entry(i).room;
-                // Same clock for every live room: longer duration means an earlier start.
                 if room.live != Some(true) || room.started == 0 {
                     (true, 0)
-                } else if sort == Sort::Started {
+                } else if mode == Sort::Started {
                     (false, u64::MAX - room.started)
                 } else {
                     (false, room.started)
                 }
             }),
         }
-        indices.sort_by_key(|i| !entry(i).pinned);
-        indices
+    }
+
+    pub fn can_reorder(&self, from: usize, to: usize) -> bool {
+        matches!((self.entries.get(from),self.entries.get(to)),(Some(a),Some(b)) if a.folder==b.folder && a.pinned==b.pinned)
+    }
+
+    // Include hidden members so a drag in filtered results never drops the other ranks.
+    pub fn fix_order(&mut self, folder: usize, movement: Option<(usize, usize)>) {
+        let mut ids: Vec<_> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| (e.folder == folder).then_some(i))
+            .collect();
+        self.order_group(&mut ids);
+        if let Some((from, to)) = movement {
+            if from == to || !self.can_reorder(from, to) || self.entries[from].folder != folder {
+                return;
+            }
+            let a = ids.iter().position(|&i| i == from).unwrap();
+            let b = ids.iter().position(|&i| i == to).unwrap();
+            ids.remove(a);
+            ids.insert(b, from);
+        }
+        for (rank, i) in ids.into_iter().enumerate() {
+            self.entries[i].rank = Some(rank);
+        }
+        self.set_sort(folder, Sort::Custom);
     }
 
     pub(crate) fn valid(&self) -> bool {
@@ -490,6 +579,15 @@ pub fn load(dir: &Path) -> io::Result<Catalog> {
             for v in &mut catalog.history.recent {
                 v.room.clean_images()
             }
+            // Preserve the old newest-first display as the starting manual order.
+            if catalog.sort == Sort::Added {
+                let len = catalog.entries.len();
+                for (i, e) in catalog.entries.iter_mut().enumerate() {
+                    e.rank.get_or_insert(len - 1 - i);
+                }
+                catalog.sort = Sort::Custom;
+            }
+            catalog.refresh_scores();
             Ok(catalog)
         }
         _ => {
@@ -707,6 +805,51 @@ mod tests {
     }
 
     #[test]
+    fn desktop_folder_modes_drag_and_freeze_are_independent() {
+        let mut c = Catalog::default();
+        let other = c.add_group("游戏").unwrap();
+        for id in 1..=5 {
+            c.add(room(id), if id == 5 { other } else { 0 });
+        }
+        for (e, (name, live, visits)) in c.entries.iter_mut().zip([
+            ("B", Some(false), 8),
+            ("D", Some(true), 1),
+            ("C", Some(true), 2),
+            ("A", None, 0),
+        ]) {
+            e.room.name = name.into();
+            e.room.live = live;
+            e.score.displayed = visits as f64;
+            e.visits = 10 - visits;
+        }
+        c.set_sort(other, Sort::Name);
+        for (mode, expected) in [
+            (Sort::Live, [1, 2, 0, 3, 4]),
+            (Sort::Frequent, [2, 1, 0, 3, 4]),
+            (Sort::Offline, [0, 1, 2, 3, 4]),
+            (Sort::Name, [3, 0, 2, 1, 4]),
+        ] {
+            c.set_sort(0, mode);
+            assert_eq!(c.filtered(""), expected);
+        }
+        c.fix_order(0, None);
+        c.fix_order(0, Some((3, 2)));
+        assert_eq!(c.filtered(""), [0, 2, 3, 1, 4]);
+        c.set_sort(0, Sort::Imported);
+        assert_eq!(c.filtered(""), [0, 1, 2, 3, 4]);
+        c.set_sort(0, Sort::Custom);
+        c.entries[1].pinned = true;
+        c.fix_order(0, Some((3, 1)));
+        c.fix_order(0, Some((0, 4)));
+        assert_eq!(c.filtered(""), [1, 0, 2, 3, 4]);
+        assert_eq!(c.folder_sort(other), Sort::Name);
+        let restored: Catalog = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(restored.filtered(""), c.filtered(""));
+        c.delete_group(other);
+        let recreated = c.add_group("游戏").unwrap();
+        assert_eq!(c.folder_sort(recreated), Sort::Custom);
+    }
+    #[test]
     fn sorting_orders_live_starts_duration_and_visits_without_rearranging_records() {
         let mut c = Catalog::default();
         for (id, name, start) in [(1, "B", 10), (2, "C", 20), (3, "A", 0)] {
@@ -782,12 +925,15 @@ mod tests {
         c.set_note(0, "星空");
         c.picker_live = true;
         c.view = View::List;
+        c.sort = Sort::Added;
         save(&dir, &c)?;
         let path = dir.join(FILE);
         let bytes = fs::read_to_string(&path)?;
         assert!(!bytes.contains("token") && !bytes.contains("xingkong"));
         fs::write(dir.join("follows-v1.tmp"), "{")?;
         let mut after = load(&dir)?;
+        assert_eq!(after.folder_sort(0), Sort::Custom);
+        assert_eq!(after.entries[0].rank, Some(0));
         assert!(after.picker_live && after.view == View::List);
         assert_eq!(after.filtered("xingkong"), vec![0]);
         after.entries.push(after.entries[0].clone());

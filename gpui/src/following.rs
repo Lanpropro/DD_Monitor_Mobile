@@ -54,8 +54,13 @@ pub enum FollowAction {
     ClearSearch,
     Group(Group),
     Status(Status),
-    Sort(Sort),
-    Platform(bool),
+    ToggleSort(usize),
+    Sort(usize, Sort),
+    Freeze(usize),
+    Platform(Option<usize>),
+    ClearFilters,
+    PlatformIcon,
+    Display,
     Columns(usize),
     Avatar,
     Identity,
@@ -64,7 +69,6 @@ pub enum FollowAction {
     Special(usize),
     Pin(usize),
     Manage,
-    Hold(usize),
     Pick(usize),
     InPlace(usize),
     PickerLive,
@@ -105,6 +109,7 @@ pub struct Following {
     held_picker: Option<Vec<usize>>,
     pub visible: Vec<usize>,
     pub filters_open: bool,
+    pub sort_open: Option<usize>,
     pub multi: bool,
     pub selected: Vec<usize>,
     pub panel: Option<Panel>,
@@ -119,6 +124,7 @@ pub struct Following {
     pub requests: HashMap<usize, Request>,
     pub queued: VecDeque<usize>,
     pub visited: HashSet<usize>,
+    pub(crate) watching: crate::history::frequent::Watching,
     // Room cards resolved for a temporary watch are not a persisted follow.
     transient: HashMap<usize, Room>,
     pub foreground: bool,
@@ -183,10 +189,13 @@ impl Following {
         self.query.clear();
         self.filter()
     }
-    pub fn reset(&mut self) {
-        self.data.group = Group::All;
+    pub fn clear_filters(&mut self) {
         self.data.status = Status::All;
         self.data.platform.clear();
+    }
+    pub fn reset(&mut self) {
+        self.data.group = Group::All;
+        self.clear_filters();
         self.clear_search()
     }
     pub fn locate(&mut self, i: usize) {
@@ -302,6 +311,7 @@ impl Following {
         }
     }
     pub fn retain_wall(&mut self, wall: &Wall) {
+        self.watching.retain(&self.data, wall);
         self.visited.retain(|id| wall.room_slot(*id).is_some());
         self.transient.retain(|id, _| wall.room_slot(*id).is_some());
     }
@@ -429,6 +439,20 @@ mod tests {
         f.filter();
         assert_eq!(f.cover_rows(&f.visible, 4), rows[2..]);
         assert!(f.cover_rows(&[], 4).is_empty());
+    }
+    #[test]
+    fn clear_filters_keeps_search_group_and_sort() {
+        let mut f = sample();
+        f.data.group = Group::Folder(0);
+        f.data.set_sort(0, Sort::Offline);
+        f.query = "主播".into();
+        f.data.platform = BILI.into();
+        f.data.status = Status::Live;
+        f.clear_filters();
+        f.filter();
+        assert_eq!(f.visible, [2, 0, 1]);
+        assert_eq!(f.data.group, Group::Folder(0));
+        assert_eq!(f.query, "主播");
     }
     #[test]
     fn clearing_search_keeps_other_filters_and_batch_order() {

@@ -1,7 +1,34 @@
 use super::*;
 use crate::catalog::{Group, Room, Sort, Status, View};
 use crate::following::{Input, Panel};
+mod press;
+
+fn platform_icon(platform: &str) -> Arc<RenderImage> {
+    use std::sync::LazyLock;
+    static BILI: LazyLock<Arc<RenderImage>> = LazyLock::new(|| {
+        let mut pixels = image::load_from_memory_with_format(
+            include_bytes!("../../assets/desktop/bilibili.ico"),
+            image::ImageFormat::Ico,
+        )
+        .expect("desktop Bilibili icon")
+        .into_rgba8();
+        for p in pixels.pixels_mut() {
+            p.0.swap(0, 2);
+        }
+        Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+    });
+    static GENERIC: LazyLock<Arc<RenderImage>> = LazyLock::new(|| {
+        crate::artwork::picture(include_bytes!("../../assets/desktop/generic.svg"))
+    });
+    if platform == crate::following::BILI {
+        BILI.clone()
+    } else {
+        GENERIC.clone()
+    }
+}
+
 pub(super) struct CoverGrid {
+    pub(super) press: press::Press,
     pub(super) state: ListState,
     first: RefCell<Vec<usize>>,
     layout: Cell<(usize, f32)>,
@@ -13,6 +40,7 @@ pub(super) struct CoverGrid {
 impl CoverGrid {
     pub(super) fn new() -> Self {
         Self {
+            press: Default::default(),
             state: ListState::new(0, ListAlignment::Top, px(240.)),
             first: Default::default(),
             layout: Default::default(),
@@ -31,6 +59,19 @@ fn cover_columns(width: f32, preferred: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::cover_columns;
+    #[test]
+    fn desktop_platform_icons_load_and_are_reused() {
+        let icon = super::platform_icon("bilibili");
+        assert!(std::sync::Arc::ptr_eq(
+            &icon,
+            &super::platform_icon("bilibili")
+        ));
+        assert!(!std::sync::Arc::ptr_eq(
+            &icon,
+            &super::platform_icon("other")
+        ));
+    }
+
     #[test]
     fn cover_density_is_independent_of_result_count() {
         assert_eq!(cover_columns(1232., 0), 4);
@@ -117,6 +158,9 @@ impl Viewer {
         self.anchor.set(self.list.first.borrow().get(row).copied());
     }
     pub(super) fn refresh_order(&mut self) {
+        if self.list.press.active() {
+            return;
+        }
         self.remember_anchor();
         let new = self.follows.data.filtered(&self.follows.query);
         if self.follows.visible != new {
@@ -273,7 +317,16 @@ impl Viewer {
                 .when(!f.data.hide_avatar && photo_available, |row| {
                     row.child(self.avatar(r, if w < 260. { 28. } else { 38. }))
                 })
-                .child(caption);
+                .child(caption)
+                .when(!f.data.hide_platform, |row| {
+                    row.child(
+                        div()
+                            .size(px(21.))
+                            .flex_shrink_0()
+                            .self_end()
+                            .child(img(platform_icon(&r.platform)).size(px(21.))),
+                    )
+                });
             card = card
                 .child(
                     div()
@@ -287,18 +340,33 @@ impl Viewer {
                         )),
                 )
                 .child(
-                    div()
-                        .absolute()
-                        .left(px(10.))
-                        .top(px(10.))
-                        .px(px(9.))
-                        .h(px(26.))
-                        .rounded(px(4.))
-                        .bg(rgba(0x07090dc7))
-                        .flex()
-                        .gap(px(10.))
-                        .items_center()
-                        .child(badge(WHITE)),
+                    label(
+                        tag.clone(),
+                        12.,
+                        if r.live == Some(true) {
+                            0x3a0d1c
+                        } else {
+                            WHITE
+                        },
+                    )
+                    .absolute()
+                    .left(px(10.))
+                    .top(px(10.))
+                    .px(px(6.))
+                    .h(px(21.))
+                    .rounded(px(4.))
+                    .font_weight(if r.live == Some(true) {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    })
+                    .bg(if r.live == Some(true) {
+                        rgba(0xfb7299ff)
+                    } else if self.wall.profile.prefs.light {
+                        rgba(0x10141cc7)
+                    } else {
+                        rgba(0x83839148)
+                    }),
                 )
                 .child(bottom);
         } else if view == View::Avatar {
@@ -355,95 +423,93 @@ impl Viewer {
                     .child(small.unwrap());
             }
         }
-        let action = if f.multi {
-            F::Pick(i)
+        let card = if f.multi {
+            card.child(
+                div()
+                    .absolute()
+                    .right(px(10.))
+                    .top(px(10.))
+                    .size(px(22.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(WHITE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(if active.is_some() {
+                        rgba(0x00a1d6ff)
+                    } else {
+                        rgba(0x10141caa)
+                    })
+                    .when_some(active, |b, n| {
+                        b.child(label((n + 1).to_string(), 13., WHITE))
+                    }),
+            )
+            .when(active.is_some(), |b| b.border_2().border_color(rgb(BLUE)))
+        } else if f.target.is_none() {
+            self.list.press.card(i, card, t).on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |v, _, _, cx| {
+                    cx.stop_propagation();
+                    v.activate(Action::Follow(F::Open(Panel::Details(i))), cx);
+                }),
+            )
         } else {
-            F::Open(Panel::Details(i))
+            card
         };
-        let menu = tool(
-            div()
-                .absolute()
-                .right_0()
-                .top_0()
-                .size(px(48.))
-                .flex()
-                .justify_center()
-                .items_center()
-                .child(
-                    surface()
-                        .rounded(px(4.))
-                        .w(px(34.))
-                        .h(px(28.))
-                        .bg(if active.is_some() {
-                            rgba(0x00a1d6ff)
-                        } else {
-                            rgba(0x111723b8)
-                        })
-                        .when(!f.multi, |b| b.child(icon("more", 20., WHITE)))
-                        .when(f.multi, |b| match active {
-                            Some(n) => b.child(label((n + 1).to_string(), 14., WHITE)),
-                            None => b.child(
-                                div()
-                                    .size(px(15.))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(rgb(WHITE)),
-                            ),
-                        }),
-                ),
-            if f.multi {
-                "选择主播"
-            } else {
-                "主播详情"
-            },
-            Action::Follow(action),
+        tap(card, Action::Follow(F::Pick(i)), cx)
+    }
+
+    fn group_heading(&self, folder: usize, heading: &str, t: Theme, cx: &Context<Self>) -> Div {
+        let modes = [
+            (Sort::Custom, "自定义顺序"),
+            (Sort::Live, "开播优先"),
+            (Sort::Frequent, "常看优先"),
+            (Sort::Offline, "未开播优先"),
+            (Sort::Imported, "导入顺序"),
+            (Sort::Name, "主播名称"),
+        ];
+        let mode = self.follows.data.folder_sort(folder);
+        let name = modes
+            .iter()
+            .find(|(m, _)| *m == mode)
+            .map(|(_, name)| *name)
+            .unwrap_or("原有顺序");
+        let open = self.follows.sort_open == Some(folder);
+        let bar = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(36.))
+            .px(px(10.))
+            .bg(rgb(t.rail))
+            .rounded(px(4.))
+            .child(clipped(heading.to_owned(), 14., t.text).flex_1().min_w_0())
+            .child(label(
+                format!("排序 · {name}"),
+                13.,
+                if open { t.accent } else { t.muted },
+            ))
+            .child(icon("down", 15., t.muted));
+        let mut section = div().w_full().flex().flex_col().child(tap(
+            div().w_full().h(px(48.)).flex().items_center().child(bar),
+            Action::Follow(F::ToggleSort(folder)),
             cx,
-        );
-        let hold = cx.listener(move |v, e: &LongPressEvent, win, cx| {
-            if v.wall.page == Page::Follows
-                && v.wall.overlay.is_none()
-                && v.follows.target.is_none()
-                && e.phase == TouchPhase::Started
-            {
-                win.prevent_default();
-                cx.stop_propagation();
-                v.activate(Action::Follow(F::Hold(i)), cx);
+        ));
+        if open {
+            let mut options = div().w_full().flex().flex_wrap().gap(px(5.)).pb(px(6.));
+            for (m, title) in modes {
+                options = options.child(button(title, F::Sort(folder, m), mode == m, t, cx));
             }
-        });
-        let listener = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                let clip = window.content_mask().bounds;
-                window.on_mouse_event(move |e: &LongPressEvent, phase, w, cx| {
-                    if phase.bubble()
-                        && bounds.contains(&e.start_position)
-                        && clip.contains(&e.start_position)
-                    {
-                        hold(e, w, cx)
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
-        .top_0()
-        .left_0();
-        tap(
-            card.child(listener)
-                .when(cfg!(target_os = "windows") && f.target.is_none(), |card| {
-                    card.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |v, _, _, cx| {
-                            cx.stop_propagation();
-                            v.activate(Action::Follow(F::Hold(i)), cx);
-                        }),
-                    )
-                })
-                .when(f.target.is_none(), |c| c.child(menu))
-                .when(active.is_some(), |c| c.border_2().border_color(rgb(BLUE))),
-            Action::Follow(F::Pick(i)),
-            cx,
-        )
+            section = section
+                .child(options.child(button("固定当前显示顺序", F::Freeze(folder), false, t, cx)))
+                .child(
+                    label("长按松开看更多，拖动调整组内顺序", 13., t.muted)
+                        .justify_start()
+                        .pb(px(8.)),
+                );
+        }
+        section
     }
 
     fn inline_filters(&self, t: Theme, cx: &Context<Self>) -> impl IntoElement {
@@ -460,7 +526,7 @@ impl Viewer {
                 .overflow_x_scroll()
                 .child(label(title, 14., t.muted).w(px(76.)).flex_shrink_0())
         };
-        let option = |name: &'static str, action, active| {
+        let option = |name: &str, action, active| {
             tap(
                 div()
                     .flex_shrink_0()
@@ -468,7 +534,7 @@ impl Viewer {
                     .flex()
                     .items_center()
                     .child(
-                        label(name, 14., if active { t.accent } else { t.text })
+                        label(name.to_owned(), 14., if active { t.accent } else { t.text })
                             .min_w(px(48.))
                             .px(px(12.))
                             .h(px(32.))
@@ -489,53 +555,42 @@ impl Viewer {
         ] {
             status = status.child(option(name, F::Status(s), c.status == s));
         }
-        if !c.platform.is_empty()
-            || c.entries
-                .iter()
-                .any(|e| e.room.platform != crate::following::BILI)
-        {
-            status = status
-                .child(option(
-                    "全部平台",
-                    F::Platform(false),
-                    c.platform.is_empty(),
-                ))
-                .child(option("B 站", F::Platform(true), !c.platform.is_empty()));
-        }
-        let mut order = row("follow-sort", "排序方式");
-        for (name, s) in [
-            ("默认", Sort::Added),
-            ("名称", Sort::Name),
-            ("开播时间", Sort::Started),
-            ("直播时长", Sort::Duration),
-            ("观看频率", Sort::Frequency),
-        ] {
-            order = order.child(option(name, F::Sort(s), c.sort == s));
-        }
-        let mut columns = row("follow-columns", "显示列数");
-        for (name, n) in [("自动", 0), ("3", 3), ("4", 4), ("5", 5), ("6", 6)] {
-            columns = columns.child(option(name, F::Columns(n), c.columns == n));
-        }
-        let info = row("follow-info", "显示内容")
-            .child(option("主播头像", F::Avatar, !c.hide_avatar))
-            .child(option("直播标题", F::Details, c.details))
-            .child(option("房间号", F::Identity, c.show_identity));
-        div()
-            .id("follow-options")
-            .size_full()
+        let mut filters = div()
+            .w_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
             .bg(rgb(t.card))
             .rounded(px(8.))
             .child(
                 status
                     .child(div().flex_1())
-                    .child(option("重置筛选", F::Reset, false)),
-            )
-            .child(order)
-            .child(columns)
-            .child(info)
+                    .child(option("重置筛选", F::ClearFilters, false)),
+            );
+        if c.has_platform_filter() {
+            let mut platforms = row("follow-platform", "直播平台").child(option(
+                "全部平台",
+                F::Platform(None),
+                c.platform.is_empty(),
+            ));
+            let mut seen = std::collections::HashSet::new();
+            for (i, e) in c.entries.iter().enumerate() {
+                let platform = &e.room.platform;
+                if seen.insert(platform) {
+                    let title = if platform == crate::following::BILI {
+                        "B 站"
+                    } else {
+                        platform.as_str()
+                    };
+                    platforms = platforms.child(option(
+                        title,
+                        F::Platform(Some(i)),
+                        c.platform == *platform,
+                    ));
+                }
+            }
+            filters = filters.child(platforms);
+        }
+        filters
     }
     pub(super) fn page(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
         if self.wall.page == Page::Mine {
@@ -560,7 +615,11 @@ impl Viewer {
         let has_info = warning || f.target.is_some() || !f.message.is_empty() || f.pending() != 0;
         let filters_top = top + if narrow { 108. } else { 54. };
         let expanded = if f.filters_open {
-            (h - filters_top - bottom - 190.).clamp(96., 192.)
+            if c.has_platform_filter() {
+                96.
+            } else {
+                48.
+            }
         } else {
             0.
         };
@@ -637,29 +696,6 @@ impl Viewer {
             .requests
             .values()
             .any(|r| matches!(r, crate::following::Request::Text(Input::Search)));
-        let live = c.status == Status::Live;
-        let live_toggle = tap(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(7.))
-                .h(px(48.))
-                .px(px(6.))
-                .child(
-                    div()
-                        .size(px(18.))
-                        .border_1()
-                        .rounded(px(4.))
-                        .border_color(rgb(if live { t.accent } else { t.muted }))
-                        .when(live, |b| {
-                            b.bg(rgb(t.selected)).child(icon("check", 16., t.accent))
-                        }),
-                )
-                .child(label("直播中", 14., t.text)),
-            Action::Follow(F::Status(if live { Status::All } else { Status::Live })),
-            cx,
-        );
         header = header.child(tap(
             div()
                 .h(px(48.))
@@ -717,7 +753,6 @@ impl Viewer {
             None
         };
         header = header
-            .child(live_toggle)
             .when(narrow || width >= 746., |row| row.child(div().flex_1()))
             .child(glyph_button(
                 "refresh",
@@ -788,8 +823,7 @@ impl Viewer {
                     .iter()
                     .enumerate()
                     .map(|(i, name)| (Group::Folder(i), name.as_str())),
-            )
-            .chain([(Group::Frequent, "经常观看")]);
+            );
         for (g, name) in groups {
             let active = c.group == g;
             let tab = label(
@@ -818,14 +852,37 @@ impl Viewer {
             .flex()
             .items_center()
             .child(tabs)
+            .child(tool(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(px(48.))
+                    .px(px(9.))
+                    .gap(px(5.))
+                    .flex_shrink_0()
+                    .min_w(px(48.))
+                    .justify_center()
+                    .child(icon("folder", 18., t.accent))
+                    .when(width >= 500., |b| b.child(label("新建分组", 14., t.accent))),
+                "新建分组",
+                Action::Follow(F::Prompt(Input::Folder)),
+                cx,
+            ))
+            .when(f.target.is_none() && !f.multi, |bar| {
+                bar.child(glyph_button(
+                    "settings",
+                    "关注卡片设置",
+                    Action::Follow(F::Display),
+                    false,
+                    t,
+                    cx,
+                ))
+            })
             .child(glyph_button(
                 "filter",
-                "筛选与显示",
+                "筛选",
                 Action::Follow(F::ToggleFilters),
-                f.filters_open
-                    || c.status != Status::All
-                    || !c.platform.is_empty()
-                    || c.sort != Sort::Added,
+                f.filters_open || c.status != Status::All || !c.platform.is_empty(),
                 t,
                 cx,
             ));
@@ -867,6 +924,7 @@ impl Viewer {
         }
         let mut page = div()
             .size_full()
+            .child(self.list.press.events(cx))
             .bg(rgb(t.bg))
             .children(search_row)
             .child(header)
@@ -887,7 +945,9 @@ impl Viewer {
             f.visible.clone()
         };
         if ids.is_empty() {
-            let empty = c.entries.is_empty();
+            let empty_group =
+                matches!(c.group,Group::Folder(g) if !c.entries.iter().any(|e|e.folder==g));
+            let empty = c.entries.is_empty() || empty_group;
             page = page.child(
                 at(pad, y, width, height)
                     .flex()
@@ -896,7 +956,9 @@ impl Viewer {
                     .justify_center()
                     .gap(px(if height < 200. { 8. } else { 16. }))
                     .when(height >= 175., |e| e.child(icon("heart", 38., t.muted)))
-                    .child(t.heading(if empty {
+                    .child(t.heading(if empty_group {
+                        "这个分组还没有主播"
+                    } else if empty {
                         "还没有关注的主播"
                     } else {
                         "没有符合条件的主播"
@@ -957,16 +1019,8 @@ impl Viewer {
                     }
                     let mut row = div().w(px(width)).flex().flex_col();
                     if let Some(heading) = &cover.heading {
-                        row = row.child(
-                            label(heading.clone(), 14., t.text)
-                                .w_full()
-                                .justify_start()
-                                .px(px(10.))
-                                .h(px(30.))
-                                .mb(px(6.))
-                                .bg(rgb(t.rail))
-                                .rounded(px(4.)),
-                        );
+                        let folder = v.follows.data.entries[cover.ids[0]].folder;
+                        row = row.child(v.group_heading(folder, heading, t, cx));
                     }
                     row.child(line).into_any_element()
                 }),

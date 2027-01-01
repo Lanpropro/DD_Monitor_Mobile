@@ -104,6 +104,7 @@ struct Viewer {
     touch_timer: Option<Task<()>>,
     follows: Following,
     follow_press: Option<Task<()>>,
+    score_timer: Option<Task<()>>,
     photos: RefCell<follow_actions::Photos>,
     list: follows::CoverGrid,
     button_press: Option<ButtonPress>,
@@ -226,6 +227,7 @@ impl Viewer {
                                 view.stop_volume();
                                 view.button_press = None;
                                 view.follows.foreground = false;
+                                view.list.press.cancel();
                                 view.notice_timer = None;
                                 view.monitor.notices.clear();
                             }
@@ -287,6 +289,7 @@ impl Viewer {
             touch_timer: None,
             follows: Following::new(data_dir.as_deref()),
             follow_press: None,
+            score_timer: None,
             list: follows::CoverGrid::new(),
             button_press: None,
             mine_scroll: Default::default(),
@@ -451,7 +454,7 @@ impl Viewer {
     }
 
     fn cancel_button(&mut self, cx: &mut Context<Self>) {
-        if self.button_press.take().is_some() {
+        if self.list.press.cancel() | self.button_press.take().is_some() {
             self.wake(cx);
             cx.notify();
         }
@@ -543,7 +546,18 @@ impl Viewer {
                 self.warning.set(None);
             }
             if !self.route_follow(action) {
-                self.wall.act(action)
+                self.wall.act(action);
+                if action == Action::Pause {
+                    if let Some(id) = self
+                        .wall
+                        .selected
+                        .and_then(|i| self.wall.slots[i])
+                        .filter(|p| !p.paused)
+                        .and_then(|p| p.live)
+                    {
+                        self.follows.watching.select(&self.follows.data, id);
+                    }
+                }
             }
             if cfg!(target_os = "windows") && action == Action::Comments && !self.offline_preview()
             {
@@ -1340,6 +1354,24 @@ impl Render for Viewer {
             self.anchor.set(Some(i))
         }
         self.follows.retain_wall(&self.wall);
+        if !self.follows.watching.pending() {
+            self.score_timer = None;
+        } else if self.score_timer.is_none() {
+            self.score_timer = Some(cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this
+                    .update(cx, |v, _| {
+                        let f = &mut v.follows;
+                        if f.watching.sample(&mut f.data, &v.wall, f.foreground) {
+                            v.save_follows();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }));
+        }
         self.wall.sync_secondary();
         self.chat.prune(&self.wall);
         let mut outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);

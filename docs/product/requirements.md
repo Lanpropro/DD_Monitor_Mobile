@@ -28,7 +28,7 @@
 | Q27–33 | 原位选人、4×4 网格、旋转暂存、声音跟随归属。点选独听和多页墙保留为候选 | [直播墙](../features/live-wall.md) · [声音](../features/audio.md) | W02、L02、A01 |
 | Q34–37 | 策略可自定义、等开播自动播放、后台默认暂停，旋转暂存默认 10 秒 | [播放策略](../features/player.md) | P01、P03、L02、M01 |
 | Q38–41 | 画面弹幕与浮窗优先，先支持发送及打开平台主页 | [弹幕](../features/danmaku.md) · [账号](../features/accounts.md) | D01–02、U01 |
-| Q42–48 | 平板关注页使用四列封面、原位搜索、横向分组和下展筛选，普通分组唯一、本地关注独立、同平台多账号切换、按主播监控 | [关注](../features/follows.md) · [监控](../features/streamer-monitor.md) | F01–02、M01、U01 |
+| Q42–48 | 平板关注页使用四列封面、原位搜索、横向分组、组内六种排序和状态与平台筛选，普通分组唯一、本地关注独立、同平台多账号切换、按主播监控 | [关注](../features/follows.md) · [监控](../features/streamer-monitor.md) | F01–02、M01、U01 |
 | Q49–51 | 文件及局域网先行，联动插件后议 | [同步](../architecture/synchronization.md) | S01–02 |
 | Q52–54 | DD 自身视觉语言，吸收 Apple 交互，个人中心模块可编辑 | [原则](../design/principles.md) · [设置](../features/settings.md) | N02、V01 |
 | Q55–60 | 平台兼容过滤、宿主风格、B 站首发、Android 官网与 Releases，TestFlight 后续。混合弹幕延期 | [商店](../features/plugins.md) · [发布](../development/release.md) | D01、X01、R01 |

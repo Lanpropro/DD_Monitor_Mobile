@@ -742,7 +742,45 @@ impl Viewer {
                         .child(switch("全部静音",self.wall.audio.silent,Action::Audio(AudioAction::Silence)))
                         .child(note("声音跟随画面决定换位时音量、静音和声道的归属。临时独听只在本次观看生效。"));
                 }
-                Some(5) => body = body.child(self.monitor_page(t, cx)),
+                Some(5) => {
+                    let c = &self.follows.data;
+                    let mut columns = t
+                        .row()
+                        .rounded(px(12.))
+                        .child(label("封面列数", 15., t.text))
+                        .child(div().flex_1());
+                    for (name, n) in [("自动", 0), ("3", 3), ("4", 4), ("5", 5), ("6", 6)] {
+                        columns = columns.child(
+                            super::follows::button(name, F::Columns(n), c.columns == n, t, cx)
+                                .min_w(px(48.)),
+                        )
+                    }
+                    body = body
+                        .child(t.heading("关注卡片"))
+                        .child(
+                            div()
+                                .id("cover-density")
+                                .overflow_x_scroll()
+                                .child(columns.min_w(px(390.))),
+                        )
+                        .child(switch(
+                            "主播头像",
+                            !c.hide_avatar,
+                            Action::Follow(F::Avatar),
+                        ))
+                        .child(switch("直播标题", c.details, Action::Follow(F::Details)))
+                        .child(switch(
+                            "房间号",
+                            c.show_identity,
+                            Action::Follow(F::Identity),
+                        ))
+                        .child(switch(
+                            "平台图标",
+                            !c.hide_platform,
+                            Action::Follow(F::PlatformIcon),
+                        ))
+                        .child(self.monitor_page(t, cx))
+                }
                 Some(6) => {
                     body = body.child(switch("浅色外观", p.prefs.light, Action::Profile(Light)));
                     for (d, name, _) in DOCKS {

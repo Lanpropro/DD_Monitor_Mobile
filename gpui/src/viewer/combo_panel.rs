@@ -164,6 +164,9 @@ impl Viewer {
                     .map_err(|_| "存储空间不足，未切换直播墙")?;
                 self.saved.replace(data);
                 self.wall = next;
+                for id in self.wall.slots.iter().flatten().filter_map(|p| p.live) {
+                    self.follows.watching.select(&self.follows.data, id);
+                }
                 self.follows.clear();
                 self.follows.cancel_target();
                 self.combos = Default::default();

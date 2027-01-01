@@ -20,19 +20,20 @@ required-features = ["windows-preview"]
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_platform_windows = { version = "=0.3.0", default-features = false, features = ["d3d11"], optional = true }
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"], optional = true }
-image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "ico"], optional = true }
 libloading = { version = "0.8", optional = true }
 async-channel = { version = "2", optional = true }
 log = { version = "0.4", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"], optional = true }
 
 [dependencies]
+libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 pinyin = { version = "0.11", default-features = false, features = ["plain"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["ico"] }
 gpui = { version = "=0.3.0", default-features = false }
 gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "311927178ddaf611a997b2f0db39483d9f093350", default-features = false }
 android-activity = { version = "0.6.1", features = ["native-activity"] }

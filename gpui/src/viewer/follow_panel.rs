@@ -336,11 +336,6 @@ impl Viewer {
                                 "特别关注",
                                 F::Group(Group::Special),
                                 c.group == Group::Special,
-                            ))
-                            .child(b(
-                                "经常观看",
-                                F::Group(Group::Frequent),
-                                c.group == Group::Frequent,
                             )),
                     )
                 }
