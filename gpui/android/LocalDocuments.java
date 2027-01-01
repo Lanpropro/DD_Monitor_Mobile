@@ -46,13 +46,13 @@ final class LocalDocuments {
     // document URI. No external filename or JSON is passed to JNI.
     void backup(boolean read) {
         if (notify != null) {
-            TabletActivity.signal(0,0,"transfer:请先完成上一次文件操作");
+            host.reportEvent(0,0,"transfer:请先完成上一次文件操作");
             return;
         }
         opening = read;
         notify = message -> {
             if (!read) new File(host.getFilesDir(), OUTPUT).delete();
-            TabletActivity.signal(0,0,"transfer:"+message);
+            host.reportEvent(0,0,"transfer:"+message);
         };
         try {
             Intent intent = new Intent(read ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)

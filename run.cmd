@@ -2,6 +2,10 @@
 setlocal
 chcp 65001 >nul
 pushd "%~dp0"
+if /i "%~1"=="--flutter-build" goto flutterbuild
+if /i "%~1"=="--flutter-arm64" goto flutterarm
+if /i "%~1"=="--flutter-preview" goto flutterpreview
+if /i "%~1"=="--flutter-live" goto flutterpreview
 if /i "%~1"=="--gpui-live" goto live
 if /i "%~1"=="--gpui-preview" goto preview
 if /i "%~1"=="--gpui-mirror" goto mirror
@@ -17,6 +21,32 @@ if errorlevel 1 (
     exit /b 1
 )
 call flutter.bat run %*
+set "MOBILE_EXIT=%ERRORLEVEL%"
+popd
+exit /b %MOBILE_EXIT%
+
+:flutterpreview
+set "FLUTTER_PREVIEW=%~dp0build\windows\x64\runner\Debug\ddmonitor.exe"
+if not exist "%FLUTTER_PREVIEW%" (
+    call "%~f0" --flutter-build
+    if errorlevel 1 exit /b 1
+)
+if /i "%~1"=="--flutter-live" (
+    start "" "%FLUTTER_PREVIEW%" --live
+) else (
+    start "" "%FLUTTER_PREVIEW%"
+)
+popd
+exit /b 0
+
+:flutterarm
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\build-mobile.ps1" -AndroidArm64
+set "MOBILE_EXIT=%ERRORLEVEL%"
+popd
+exit /b %MOBILE_EXIT%
+
+:flutterbuild
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\build-mobile.ps1"
 set "MOBILE_EXIT=%ERRORLEVEL%"
 popd
 exit /b %MOBILE_EXIT%

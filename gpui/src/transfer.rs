@@ -1,8 +1,12 @@
 //! A portable backup is a whitelist, not a copy of the database or a session.
+#[path = "transfer/desktop.rs"]
 mod desktop;
+#[path = "transfer/merge.rs"]
 mod merge;
 #[cfg(test)]
+#[path = "transfer/tests.rs"]
 mod tests;
+#[path = "transfer/transaction.rs"]
 pub mod transaction;
 
 use crate::{

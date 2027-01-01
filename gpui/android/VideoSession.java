@@ -119,7 +119,7 @@ final class VideoSession implements Player.Listener {
             JSONObject event = new JSONObject().put("state",state);
             if ("frame".equals(state)) event.put("aspect",aspect);
             if (source != null) event.put("current",source.current).put("qualities",source.qualities);
-            TabletActivity.signal(id,generation,event.toString());
+            activity.reportEvent(id,generation,event.toString());
         } catch (org.json.JSONException e) {
             trace("invalid event");
         }

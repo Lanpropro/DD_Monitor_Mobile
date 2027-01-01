@@ -52,12 +52,16 @@ class RoomInfo {
     this.title = '',
     this.cover = '',
     this.live,
+    this.uid = 0,
+    this.started = 0,
   });
   final String roomId;
   final String name;
   final String title;
   final String cover;
   final bool? live;
+  final int uid;
+  final int started;
 
   Map<String, dynamic> toJson() => {
     'roomId': roomId,
@@ -109,6 +113,8 @@ class BilibiliProvider {
       name: '${info['uname'] ?? '房间 $id'}',
       title: '${info['title'] ?? ''}',
       live: live,
+      uid: int.tryParse('${room['uid']}') ?? 0,
+      started: live ? int.tryParse('${room['live_time']}') ?? 0 : 0,
       cover: live && keyframe.isNotEmpty ? keyframe : '${info['cover'] ?? ''}',
     );
   }

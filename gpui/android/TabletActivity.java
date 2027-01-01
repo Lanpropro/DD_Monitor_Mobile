@@ -1,6 +1,5 @@
 package io.github.lanpropro.ddmonitor.gpui;
 
-import android.app.NativeActivity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -12,11 +11,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.os.Bundle;
 import android.os.Handler;
-import android.graphics.PixelFormat;
-import android.graphics.drawable.ColorDrawable;
-import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.util.Log;
 import java.util.HashMap;
@@ -25,8 +20,7 @@ import java.util.concurrent.ExecutorService;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-public final class TabletActivity extends NativeActivity {
-    static { System.loadLibrary("ddmonitor_gpui"); }
+public final class TabletActivity extends TabletPlatform {
     static final String TAG = "DDMVideo";
     final ExecutorService resolver = Executors.newFixedThreadPool(2);
     final ExecutorService chatIo = Executors.newFixedThreadPool(2);
@@ -87,7 +81,7 @@ public final class TabletActivity extends NativeActivity {
     private void silence() {
         abandon();
         output();
-        signal(0,0,"silence");
+        reportEvent(0,0,"silence");
     }
 
     private void focusChanged(int change) {
@@ -143,7 +137,7 @@ public final class TabletActivity extends NativeActivity {
             if(event.getRepeatCount()==0) capturedKeys &= ~bit;
             if(active && !screenOff && !picture.open() && hasWindowFocus() && volumeTarget!=0) {
                 capturedKeys |= bit;
-                signal(0,0,"volume-key:"+volumeTarget+(bit==1?":up":":down"));
+                reportEvent(0,0,"volume-key:"+volumeTarget+(bit==1?":up":":down"));
                 return true;
             }
             if((capturedKeys & bit)!=0) return true;
@@ -154,7 +148,7 @@ public final class TabletActivity extends NativeActivity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if(!focused && volumeTarget!=0) {
-            signal(0,0,"cancel");
+            reportEvent(0,0,"cancel");
         }
     }
 
@@ -162,7 +156,7 @@ public final class TabletActivity extends NativeActivity {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing()) return;
             if ("local-hour".equals(data)) {
-                signal(0,0,"local-hour:"+java.time.LocalTime.now().getHour());
+                reportEvent(0,0,"local-hour:"+java.time.LocalTime.now().getHour());
                 return;
             }
             if (data.startsWith("account:")) {
@@ -188,7 +182,7 @@ public final class TabletActivity extends NativeActivity {
                 TabletControls.apply(this, data);
                 return;
             }
-            if (catalog == null) catalog = new BiliCatalog(this, (token, json) -> signal(0, token, json));
+            if (catalog == null) catalog = new BiliCatalog(this, (token, json) -> reportEvent(0, token, json));
             try {
                 JSONObject request = new JSONObject(data);
                 int token = request.getInt("token");
@@ -220,8 +214,7 @@ public final class TabletActivity extends NativeActivity {
             .setAcceptsDelayedFocusGain(true)
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener(this::focusChanged).build();
-        getWindow().setBackgroundDrawable(new ColorDrawable(0));
-        getWindow().setFormat(PixelFormat.TRANSLUCENT);
+        prepareVideoLayer();
         getWindow().getDecorView().post(this::attachVideos);
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -243,7 +236,7 @@ public final class TabletActivity extends NativeActivity {
 
     private boolean handlesBack;
     private void routeBack() {
-        if (handlesBack) signal(0,0,"back");
+        if (handlesBack) reportEvent(0,0,"back");
         else moveTaskToBack(true);
     }
 
@@ -252,15 +245,7 @@ public final class TabletActivity extends NativeActivity {
         videos = new FrameLayout(this);
         videos.setBackgroundColor(0xff101114);
         videos.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> picture.layout());
-        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-            -1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_MEDIA,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.OPAQUE);
-        params.gravity = Gravity.TOP | Gravity.START;
-        params.token = getWindow().getDecorView().getWindowToken();
-        if (android.os.Build.VERSION.SDK_INT >= 30) params.setFitInsetsTypes(0);
-        getWindowManager().addView(videos,params);
+        attachVideoLayer(videos);
     }
 
     // Called only on wall changes, never for individual frames.
@@ -312,7 +297,7 @@ public final class TabletActivity extends NativeActivity {
         return true;
     }
 
-    @Override protected void onUserLeaveHint() {
+    @Override public void onUserLeaveHint() {
         super.onUserLeaveHint();
         requestPicture();
     }
@@ -354,8 +339,8 @@ public final class TabletActivity extends NativeActivity {
     @Override protected void onPause() {
         volumeTarget=0;
         capturedKeys=0;
-        signal(0, 0, "cancel");
-        signal(0, 0, "background");
+        reportEvent(0, 0, "cancel");
+        reportEvent(0, 0, "background");
         active = false;
         diagnostics.event(0,0,Timeline.Event.ACTIVE,0);
         if (!picture.unlocked()) screenOff=true;
@@ -376,7 +361,7 @@ public final class TabletActivity extends NativeActivity {
         active = true;
         picture.resume();
         diagnostics.event(0,0,Timeline.Event.ACTIVE,1);
-        signal(0, 0, "foreground");
+        reportEvent(0, 0, "foreground");
         if (playing()) {
             for(VideoSession s:sessions.values()) if (picture.permits(s)) s.resumeOutput();
         }
@@ -395,7 +380,7 @@ public final class TabletActivity extends NativeActivity {
         if (catalog != null) catalog.close();
         resolver.shutdownNow();
         chatIo.shutdownNow();
-        if (videos != null) getWindowManager().removeViewImmediate(videos);
+        if (videos != null) detachVideoLayer(videos);
         super.onDestroy();
     }
 }

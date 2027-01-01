@@ -4,7 +4,9 @@
 
 在小屏幕上看清正在播放的房间，在需要时快速换人、换布局、换声音，再回到刚才的位置。先做 Android 平板，兼顾手机横竖屏，后续验证 iOS。
 
-> **当前进度**　[0.8.4 Android 平板试用指南](testing/tablet-pilot.md)涵盖游客直接观看、关注选位、画面内控制和在 B 站发言。旧本机账号可继续使用。普通构建隐藏开发样例。[专项验收](testing/acceptance.md)区分本版离屏绘制、匿名接口、旧版设备记录和真机待验项。此前[四路短测及中断](testing/performance.md)不替代两小时长测或 ARM64 真机验收。下方原型图仅供对照。
+> **当前开发版**　默认入口采用 Rust + Flutter。见[构建与验收](development/rust-flutter.md)。下方 GPUI 和历史原型资料用于对照。
+
+> **GPUI 试用版**　[0.8.4 Android 平板试用指南](testing/tablet-pilot.md)涵盖游客直接观看、关注选位、画面内控制和在 B 站发言。旧本机账号可继续使用。普通构建隐藏开发样例。[专项验收](testing/acceptance.md)区分本版离屏绘制、匿名接口、旧版设备记录和真机待验项。此前[四路短测及中断](testing/performance.md)不替代两小时长测或 ARM64 真机验收。下方原型图仅供对照。
 
 > **原型基线**　[16ad818](https://github.com/Lanpropro/DD_Monitor_Mobile/commit/16ad818ee9c20e3ca24a0c68551a6b9784575f6e) 的 Rust + GPUI 包是 x86_64 平板离线交互实验。已有三种导航和 11 种布局，只有导航选择跨进程保存。图中是静态演示，独立「插件」「设置」仍在。目标首屏导航为「直播墙、关注、我的」，兼容的独立插件页由用户固定。
 

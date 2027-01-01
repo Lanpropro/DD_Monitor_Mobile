@@ -1,6 +1,6 @@
 # Rust + GPUI 平板试用
 
-从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 仍启动原客户端。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。首次横屏启动默认使用空白的主画面加五小环绕布局，之后恢复上次保存的房间和声音，并自动尝试播放。
+从仓库根目录执行 `run.cmd --gpui` 可独立构建、安装并启动 `io.github.lanpropro.ddmonitor.gpui`。默认 `run.cmd` 启动 [Rust + Flutter 客户端](../docs/development/rust-flutter.md)。Android 平板开发预览提供 x86_64 与 ARM64 两种独立 APK，视图按 Qt 桌面版的状态浮标、房间名、右上角操作组、底部播放控制和布局缩略图设计，触摸区域做了放大。首次横屏启动默认使用空白的主画面加五小环绕布局，之后恢复上次保存的房间和声音，并自动尝试播放。
 
 默认贴底工具栏高 56 逻辑像素，图标下显示名称。Windows 悬停可查看操作说明。「我的 → 设置 → 外观与导航」可以切换文字显示，已保存的偏好继续生效。导航位于 `src/viewer/navigation.rs`，桌面图形来源和同步步骤见[控件规范](../docs/design/components.md)。
 

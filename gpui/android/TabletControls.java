@@ -21,9 +21,9 @@ final class TabletControls {
         AlertDialog dialog = new AlertDialog.Builder(host).setTitle(request.optString("title"))
             .setView(field).setNegativeButton("取消", null)
             .setPositiveButton(request.optString("submit", "确定"), (d, which) ->
-                TabletActivity.signal(0, token, "text:" + field.getText().toString().trim()))
+                host.reportEvent(0, token, "text:" + field.getText().toString().trim()))
             .create();
-        dialog.setOnDismissListener(d -> TabletActivity.signal(0, token, "dismiss"));
+        dialog.setOnDismissListener(d -> host.reportEvent(0, token, "dismiss"));
         dialog.setOnShowListener(d -> {
             field.requestFocus();
             field.setOnEditorActionListener((v, action, event) -> {
@@ -41,7 +41,7 @@ final class TabletControls {
         android.view.View root = host.findViewById(android.R.id.content);
         int width = bounds.optInt(2), height = bounds.optInt(3);
         if (width <= 0 || height <= 0 || root == null) {
-            TabletActivity.signal(0, token, "dismiss");
+            host.reportEvent(0, token, "dismiss");
             return;
         }
         EditText field = new EditText(host);
@@ -69,11 +69,11 @@ final class TabletControls {
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
             public void afterTextChanged(android.text.Editable value) {
                 if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(value) < 0)
-                    TabletActivity.signal(0, token, "search:" + value);
+                    host.reportEvent(0, token, "search:" + value);
             }
         });
         field.setOnEditorActionListener((v, action, event) -> {
-            TabletActivity.signal(0, token, "text:" + field.getText());
+            host.reportEvent(0, token, "text:" + field.getText());
             editor.dismiss();
             return true;
         });
@@ -85,7 +85,7 @@ final class TabletControls {
         editor.setOnDismissListener(() -> {
             root.removeOnLayoutChangeListener(resize);
             keyboard.hideSoftInputFromWindow(root.getWindowToken(), 0);
-            TabletActivity.signal(0, token, "dismiss");
+            host.reportEvent(0, token, "dismiss");
         });
         int[] pos = new int[2];
         root.getLocationInWindow(pos);
@@ -108,7 +108,7 @@ final class TabletControls {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("确定", (dialog, button) -> {
                     String value = name.getText().toString().trim();
-                    if (!value.isEmpty()) TabletActivity.signal(0, 0, "name:" + value);
+                    if (!value.isEmpty()) host.reportEvent(0, 0, "name:" + value);
                 }).show();
         } else if (command.startsWith("brightness:")) {
             WindowManager.LayoutParams params = host.getWindow().getAttributes();

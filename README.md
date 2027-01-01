@@ -2,6 +2,16 @@
 
 [移动端开发手册](docs/README.md) · [产品路线与试用节点](docs/product/roadmap.md) · [验收矩阵](docs/testing/acceptance.md)
 
+## 当前开发版 · Rust + Flutter 0.9.0-dev.1
+
+移动端默认入口已经切换到 Flutter 界面和共享 Rust 核心。Android 复用 Media3，Windows 预览使用 media_kit，iOS 接入 AVPlayer。新版与旧版分开保存数据。当前为开发包，真机和 iOS 构建待验。
+
+- Windows 首次执行 `run.cmd --flutter-build`，随后用 `run.cmd --flutter-preview` 预览离线示例，或用 `run.cmd --flutter-live` 启动匿名实播。
+- Android 用 `run.cmd --flutter-arm64` 仅构建调试包。`run.cmd -d <设备ID>` 在指定设备运行新客户端。
+- [构建环境、平台差异与验收步骤](docs/development/rust-flutter.md) · [新版入口](lib/main.dart) · [Rust 会话](rust/src/session.rs)
+
+## GPUI 对照版
+
 **Android 平板内部试用版 0.8.4** · Rust + GPUI · Android 8.0（API 26）起。ARM64 平板使用 `arm64-v8a`，开发模拟器使用 `x86_64`。这是独立的开发包，数据与下方保留的 Flutter 客户端分开。先用游客模式即可试用。
 
 1. 在空墙点「输入房号或链接」或「关注 → 直接观看」，输入房号、直播间直链或一条直播分享文案，解析后核对主播并选位。点空位也可直接为该格选人。临时观看不会自动添加关注。
@@ -16,7 +26,9 @@
 
 `run.cmd --gpui-pilot` 仅生成 ARM64 内部试用包。`run.cmd --gpui` 为指定模拟器的开发入口。试用版隐藏演示和空商店，导航可在「我的 → 设置 → 外观与导航」切换贴底工具栏、关注抽屉和顶部页签。
 
-## 原客户端（Flutter）
+## 历史原型（纯 Flutter）
+
+下文记录原型的功能和历史测试，按需以 `lib/legacy_main.dart` 对照。新版构建与设备要求见[当前开发入口](docs/development/rust-flutter.md)。
 
 Android 与 iOS 共用 Dart 界面、布局、关注状态与匿名 B站取流逻辑。
 
@@ -57,24 +69,7 @@ iOS 工程已生成，最低 iOS15；Windows 上不能完成 iOS 构建、签名
 为触屏保留至少44逻辑像素的按钮区域；蓝色主按钮使用深色文字以保证对比度。
 关注保留本项目的整张直播封面大卡片、空间选位；Dock仍然5秒闲置收起，空位不显示标注。
 
-### 工具与命令
-
-使用 Flutter3.47.9 / Dart3.13.7、JDK21、Android SDK36、NDK28.2.13676358、CMake3.22.1及项目 Gradle wrapper。
-最低 Android7.0/API24；APK 包含 arm64-v8a、armeabi-v7a、x86_64，预览使用独立应用 ID 与 debug 签名。
-
-将 Flutter SDK 的 bin 加入 PATH；本仓库根目录 `run.cmd` 启动移动端，多设备时按提示选择。
-也可使用 `run.cmd -d <设备ID>` 指定设备，或直接运行 `flutter run`。本仓库只包含移动端，不依赖桌面仓库。
-SDK、Pub/Gradle 缓存与 AVD 可放到其他磁盘，不提交本机路径。
-
-在本目录执行：
-
-```powershell
-flutter pub get
-flutter analyze
-flutter test
-flutter test integration_test/watch_test.dart -d emulator-5554
-flutter build apk --debug
-```
+### 原型测试范围
 
 离线测试覆盖匿名接口、封面/直播截图选择、关注持久化、状态失效、布局空间对应、占位替换确认、搜索筛选、声音互斥、大字号与手机/平板尺寸。
 设备集成测试匿名访问公开房间6和55，验证真实封面卡片、选位、两路播放、Dock保留、暂停/静音状态的后台恢复与停止；停播或网络异常会导致失败。

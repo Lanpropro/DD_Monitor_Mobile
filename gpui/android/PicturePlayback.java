@@ -55,7 +55,7 @@ final class PicturePlayback {
         if (showing==selected) return;
         showing=selected;
         Log.i(TabletActivity.TAG,"pip enter session="+selected.session);
-        TabletActivity.signal(0,0,"picture:enter");
+        host.reportEvent(0,0,"picture:enter");
         host.updatePlayback();
     }
 
@@ -66,7 +66,7 @@ final class PicturePlayback {
         } else if (open()) {
             Log.i(TabletActivity.TAG,"pip exit session="+showing.session);
             showing=null;
-            TabletActivity.signal(0,0,"picture:exit");
+            host.reportEvent(0,0,"picture:exit");
             host.updatePlayback();
         }
     }

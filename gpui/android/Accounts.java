@@ -55,7 +55,7 @@ final class Accounts {
                 String name=identity==null?"":identity.name;
                 view.put("web_trial",true).put("current",name).put("display",name).put("revision",revision);
             }
-            TabletActivity.signal(0,0,"accounts:"+view.put("blocked",blocked));
+            host.reportEvent(0,0,"accounts:"+view.put("blocked",blocked));
         } catch (org.json.JSONException invalid) { info("无法显示本机账号"); }
     }
     private <T> void run(Callable<T> task,Consumer<T> done,Consumer<String> failed) {
@@ -191,7 +191,7 @@ final class Accounts {
             "前往 B 站直播间 "+room+"，登录后请自行输入并发送弹幕。不会带出草稿或改变 DD 的账号。",()->current(source,generation,room));
     }
     private void preview(JSONObject result,int version) {
-        try { TabletActivity.signal(0,0,"import:"+result.put("revision",version)); }
+        try { host.reportEvent(0,0,"import:"+result.put("revision",version)); }
         catch (org.json.JSONException bad) { info("未能读取关注资料"); }
     }
     private void readFollows(int page) {

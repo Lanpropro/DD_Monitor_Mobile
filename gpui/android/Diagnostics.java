@@ -54,7 +54,7 @@ final class Diagnostics {
         try {
             JSONObject status = new JSONObject().put("active",timeline.active())
                 .put("count",timeline.size()).put("message",notice).put("samples",samples);
-            TabletActivity.signal(0,0,"diagnostics:"+status);
+            host.reportEvent(0,0,"diagnostics:"+status);
         } catch (org.json.JSONException ignored) {}
     }
 

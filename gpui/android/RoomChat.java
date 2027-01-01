@@ -148,7 +148,7 @@ final class RoomChat implements BiliChat.Listener {
     private void notifyUi(JSONArray messages) {
         try {
             JSONObject data = new JSONObject().put("state",state).put("messages",messages);
-            TabletActivity.signal(id,generation,"chat:"+data);
+            host.reportEvent(id,generation,"chat:"+data);
         } catch (JSONException ignored) {}
     }
 }

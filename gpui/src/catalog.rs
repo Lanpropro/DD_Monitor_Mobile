@@ -354,6 +354,27 @@ impl Catalog {
         Some(self.groups.len() - 1)
     }
 
+    pub fn rename_group(&mut self, folder: usize, name: &str) -> bool {
+        let name = name.trim();
+        if folder == 0
+            || folder >= self.groups.len()
+            || !(1..=20).contains(&name.chars().count())
+            || self
+                .groups
+                .iter()
+                .enumerate()
+                .any(|(i, n)| i != folder && n == name)
+            || matches!(name, "全部" | "特别关注" | "经常观看")
+        {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.groups[folder], name.to_owned());
+        if let Some(sort) = self.folder_sort.remove(&old) {
+            self.folder_sort.insert(name.to_owned(), sort);
+        }
+        true
+    }
+
     pub fn delete_group(&mut self, folder: usize) -> bool {
         if folder == 0 || folder >= self.groups.len() {
             return false;

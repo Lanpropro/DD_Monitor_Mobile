@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+/rust/target/
+/android/app/src/main/jniLibs/*/libddmonitor_core.so
+/ios/Frameworks/DDMonitorCore.xcframework/

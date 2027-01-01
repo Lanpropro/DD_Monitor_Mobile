@@ -6,6 +6,8 @@
 
 ## 选择正确的入口
 
+默认开发版使用 [Rust + Flutter](rust-flutter.md)，下面的 GPUI 命令专用于原生对照和共享模块回归。
+
 先核对当前目录、分支、未提交文件与远端基线。历史上 GPUI 位于 `function/gpui-prototype`，基线为 `16ad818`。尚未集成实验的分支可能没有下列入口，不能将 Flutter 启动成功当作 GPUI 验收。
 
 ```powershell

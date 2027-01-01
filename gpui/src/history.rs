@@ -1,3 +1,4 @@
+#[path = "history/frequent.rs"]
 pub(crate) mod frequent;
 use crate::{
     catalog::{Catalog, Room},
