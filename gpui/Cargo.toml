@@ -11,6 +11,12 @@ crate-type = ["cdylib", "rlib"]
 [features]
 developer-tools = []
 windows-preview = ["dep:gpui_platform_windows", "dep:gpui", "dep:image", "dep:log", "dep:async-channel", "dep:windows-sys", "dep:libloading"]
+preview-probe = ["windows-preview", "gpui_platform_windows/test-support", "image/png"]
+
+[[bin]]
+name = "dd-mobile-probe"
+path = "src/bin/probe.rs"
+required-features = ["preview-probe"]
 
 [[bin]]
 name = "dd-preview"

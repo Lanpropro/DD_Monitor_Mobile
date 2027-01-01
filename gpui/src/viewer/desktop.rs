@@ -3,6 +3,8 @@ use crate::{artwork::picture, video_bridge};
 use gpui_platform_windows::WindowsPlatform;
 use std::rc::Rc;
 mod input;
+#[cfg(feature = "preview-probe")]
+pub(crate) mod probe;
 
 pub(super) fn motion_enabled() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{

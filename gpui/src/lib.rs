@@ -43,3 +43,6 @@ mod viewer;
 mod video_bridge;
 #[cfg(all(target_os = "windows", feature = "windows-preview"))]
 pub use viewer::desktop::run_preview;
+
+#[cfg(all(windows, feature = "preview-probe"))]
+pub use viewer::desktop::probe::run as run_probe;
