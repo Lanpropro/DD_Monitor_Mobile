@@ -49,19 +49,28 @@ impl Photos {
             return;
         };
         let (_, url, avatar) = self.loading.swap_remove(i);
-        let value: Value = serde_json::from_str(data).unwrap_or_default();
-        let (w, h) = if avatar { (120, 120) } else { (480, 270) };
-        let photo = value["path"].as_str().and_then(|path| {
-            let path = std::path::Path::new(path);
-            if path.parent()?.file_name()? != "bili-thumbnails"
-                || path.extension()? != "bgra"
-                || path.metadata().ok()?.len() != (w * h * 4) as u64
-            {
-                return None;
-            }
-            let buf = image::RgbaImage::from_raw(w, h, std::fs::read(path).ok()?)?;
-            Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
-        });
+        #[cfg(target_os = "windows")]
+        let photo = {
+            let _ = data;
+            crate::video_bridge::photo(token)
+        };
+        #[cfg(target_os = "android")]
+        let photo = {
+            let value: Value = serde_json::from_str(data).unwrap_or_default();
+            let (w, h) = if avatar { (120, 120) } else { (480, 270) };
+            let photo = value["path"].as_str().and_then(|path| {
+                let path = std::path::Path::new(path);
+                if path.parent()?.file_name()? != "bili-thumbnails"
+                    || path.extension()? != "bgra"
+                    || path.metadata().ok()?.len() != (w * h * 4) as u64
+                {
+                    return None;
+                }
+                let buf = image::RgbaImage::from_raw(w, h, std::fs::read(path).ok()?)?;
+                Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+            });
+            photo
+        };
         if self.store.len() >= 64 {
             if let Some((_, _, Some(image))) = self.store.pop_front() {
                 cx.drop_image(image, None)
@@ -336,7 +345,7 @@ impl Viewer {
                     return;
                 }
                 let Some(room) = room.filter(|r| r.id == requested || r.alias == requested) else {
-                    self.follows.message = if cfg!(target_os = "windows") {
+                    self.follows.message = if self.offline_preview() {
                         "Windows 离线预览只提供 1001 至 1004 号示例房间"
                     } else if denied {
                         "平台暂时限制访问，请稍后重试"

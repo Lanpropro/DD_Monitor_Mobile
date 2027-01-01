@@ -126,7 +126,7 @@ impl Viewer {
                                 )
                                 .child(label(
                                     if self.accounts.user.current.is_empty() {
-                                        if cfg!(target_os = "windows") {
+                                        if self.offline_preview() {
                                             "离线预览 · 本地示例"
                                         } else {
                                             "本地观看 · 账号管理"

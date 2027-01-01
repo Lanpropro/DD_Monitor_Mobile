@@ -115,18 +115,16 @@ impl Viewer {
         }
     }
     pub(super) fn room_image(&self, r: &Room, avatar: bool) -> Option<Arc<RenderImage>> {
-        #[cfg(target_os = "android")]
-        return self
-            .photos
-            .borrow_mut()
-            .get(if avatar { &r.avatar } else { &r.cover }, avatar);
-        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
-        {
-            let _ = avatar;
-            (crate::video_bridge::FIRST..crate::video_bridge::FIRST + crate::model::ROOMS.len())
+        #[cfg(target_os = "windows")]
+        if self.offline_preview() {
+            return (crate::video_bridge::FIRST
+                ..crate::video_bridge::FIRST + crate::model::ROOMS.len())
                 .contains(&r.id)
-                .then(|| self.desktop.art(r.id))
+                .then(|| self.desktop.art(r.id));
         }
+        self.photos
+            .borrow_mut()
+            .get(if avatar { &r.avatar } else { &r.cover }, avatar)
     }
     pub(super) fn avatar(&self, r: &Room, side: f32) -> Div {
         let face = self.room_image(r, true);

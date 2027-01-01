@@ -125,6 +125,12 @@ struct Viewer {
 }
 
 impl Viewer {
+    fn offline_preview(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        return !crate::video_bridge::is_live();
+        #[cfg(target_os = "android")]
+        false
+    }
     fn new(data_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let mut warning = None;
         let mut wall = Wall::default();
@@ -163,7 +169,7 @@ impl Viewer {
                 if this
                     .update(cx, |view, cx| {
                         #[cfg(all(target_os = "windows", feature = "windows-preview"))]
-                        if view.desktop_event(&data, cx) {
+                        if view.desktop_event(id, generation, &data, cx) {
                             return;
                         }
                         if id == 0 && data == "back" {
@@ -322,7 +328,11 @@ impl Viewer {
             }
         })
         .detach();
-        if view.monitor_needed() {
+        #[cfg(target_os = "windows")]
+        let live_preview = crate::video_bridge::is_live();
+        #[cfg(target_os = "android")]
+        let live_preview = false;
+        if live_preview || view.monitor_needed() {
             view.refresh_follows()
         }
         view.account_action(crate::accounts::Edit::Load);
@@ -939,7 +949,7 @@ impl Viewer {
             } else if p.live.is_some() {
                 #[cfg(all(target_os = "windows", feature = "windows-preview"))]
                 {
-                    tile = self.sample_tile(tile, p, r.w * w - 6., r.h * h - 6., controls);
+                    tile = self.desktop_tile(tile, p, r.w * w - 6., r.h * h - 6., controls);
                 }
                 if self.diagnostics.active() {
                     let stats = self.diagnostics.label(i);
@@ -991,14 +1001,22 @@ impl Viewer {
                     && self.wall.status[p.room].state == "frame"
             }) {
                 tile = tile.child(
-                    label(format!("弹幕 · {}", self.chat.status(id)), 12., WHITE)
-                        .absolute()
-                        .right(px(14.))
-                        .bottom(px(bottom + 58.))
-                        .rounded(px(6.))
-                        .bg(rgba(0x191d23b8))
-                        .px(px(8.))
-                        .h(px(24.)),
+                    label(
+                        if cfg!(target_os = "windows") {
+                            "Windows 预览暂不接收弹幕".to_owned()
+                        } else {
+                            format!("弹幕 · {}", self.chat.status(id))
+                        },
+                        12.,
+                        WHITE,
+                    )
+                    .absolute()
+                    .right(px(14.))
+                    .bottom(px(bottom + 58.))
+                    .rounded(px(6.))
+                    .bg(rgba(0x191d23b8))
+                    .px(px(8.))
+                    .h(px(24.)),
                 );
             }
             #[cfg(feature = "developer-tools")]
@@ -1563,6 +1581,8 @@ impl Render for Viewer {
             item["floating"] =
                 serde_json::json!(self.chat.target.is_some_and(|id| item["chatRoom"] == id));
         }
+        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+        self.prune_frames(&outputs, cx);
         let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"picture":self.wall.picture_target().unwrap_or_default(),"outputs":outputs,"chat":{"filter":self.chat.prefs.filter,"scroll":self.chat.prefs.scroll}}).to_string();
         if snapshot != self.last_output {
             if let Err(e) = crate::video_bridge::apply(&snapshot) {

@@ -21,7 +21,7 @@ pub(in crate::viewer) struct Prompt {
 impl Prompt {
     pub(super) fn open(data: &str) -> Option<Self> {
         let mut input: Self = serde_json::from_str(data).ok()?;
-        if input.title == "B 站直播间" {
+        if input.title == "B 站直播间" && !video_bridge::is_live() {
             input.hint = "离线示例房号 1001 至 1004".into();
         }
         input.selected = 0..input.len();

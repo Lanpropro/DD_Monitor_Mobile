@@ -2,6 +2,7 @@
 setlocal
 chcp 65001 >nul
 pushd "%~dp0"
+if /i "%~1"=="--gpui-live" goto live
 if /i "%~1"=="--gpui-preview" goto preview
 if /i "%~1"=="--gpui-mirror" goto mirror
 if /i "%~1"=="--gpui-web-arm64" goto webarm
@@ -22,6 +23,12 @@ exit /b %MOBILE_EXIT%
 
 :tablet
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0gpui\launch-tablet.ps1" -Apk "%~2" %3 %4
+set "MOBILE_EXIT=%ERRORLEVEL%"
+popd
+exit /b %MOBILE_EXIT%
+
+:live
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0gpui\preview.ps1" -Live
 set "MOBILE_EXIT=%ERRORLEVEL%"
 popd
 exit /b %MOBILE_EXIT%

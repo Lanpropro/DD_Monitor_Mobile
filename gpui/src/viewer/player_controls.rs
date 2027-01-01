@@ -87,7 +87,7 @@ impl Viewer {
             })
             .when(width >= 448., |v| {
                 v.child(label(
-                    if cfg!(target_os = "windows") {
+                    if self.offline_preview() {
                         "示例"
                     } else if p.live.is_some() {
                         "B 站"

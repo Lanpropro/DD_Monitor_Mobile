@@ -17,18 +17,24 @@ pub(super) fn motion_enabled() -> bool {
 }
 
 pub fn run_preview() {
+    let live = video_bridge::is_live();
     let root = std::env::current_exe()
         .expect("preview executable")
         .parent()
         .unwrap()
-        .join("dd-preview-data");
-    video_bridge::seed(&root).expect("create isolated DD preview data");
+        .join(if live {
+            "dd-live-data"
+        } else {
+            "dd-preview-data"
+        });
+    video_bridge::seed(&root, live).expect("create isolated DD preview data");
     let platform = WindowsPlatform::new(false).expect("Windows graphics");
     Application::with_platform(Rc::new(platform)).run(move |cx| {
         let viewport = presets(cx, "f6");
         let bounds = Bounds::centered(None, viewport, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
+                video_bridge::stop();
                 cx.quit();
             }
         })
@@ -37,7 +43,7 @@ pub fn run_preview() {
             WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some(
-                        "DD Monitor  ·  Windows 离线预览     F6 平板横屏    F7 平板竖屏    F8 手机    Esc 返回".into(),
+                        format!("DD Monitor  ·  Windows {}     F6 平板横屏    F7 平板竖屏    F8 手机    Esc 返回",if live {"B 站实播"}else{"离线预览"}).into(),
                     ),
                     ..Default::default()
                 }),
@@ -94,6 +100,7 @@ fn presets(cx: &App, key: &str) -> Size<Pixels> {
 pub(super) struct PreviewWindow {
     focus: FocusHandle,
     pictures: [Arc<RenderImage>; 4],
+    frames: std::collections::HashMap<usize, (usize, Arc<RenderImage>)>,
     down: Option<Point<Pixels>>,
     message: Option<String>,
     pub(super) prompt: Option<input::Prompt>,
@@ -103,6 +110,7 @@ impl PreviewWindow {
     pub(super) fn new(cx: &App) -> Self {
         Self {
             focus: cx.focus_handle(),
+            frames: Default::default(),
             pictures: [
                 picture(include_bytes!("../../assets/coast.svg")),
                 picture(include_bytes!("../../assets/city.svg")),
@@ -120,7 +128,37 @@ impl PreviewWindow {
 }
 
 impl Viewer {
-    pub(super) fn desktop_event(&mut self, data: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn prune_frames(&mut self, outputs: &[serde_json::Value], cx: &mut Context<Self>) {
+        // Keep the frozen frame while a paused room changes quality.
+        self.desktop.frames.retain(|id, (generation, image)| {
+            if outputs.iter().any(|o| {
+                o["id"] == *id
+                    && (o["generation"] == *generation
+                        || o["paused"] == true
+                        || o["pagePause"] == true)
+            }) {
+                return true;
+            }
+            cx.drop_image(image.clone(), None);
+            false
+        });
+    }
+    pub(super) fn desktop_event(
+        &mut self,
+        id: usize,
+        generation: usize,
+        data: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if data == "pixels" {
+            if let Some(image) = video_bridge::frame(id, generation) {
+                if let Some((_, old)) = self.desktop.frames.insert(id, (generation, image)) {
+                    cx.drop_image(old, None);
+                }
+                cx.notify();
+            }
+            return true;
+        }
         if let Some(message) = data.strip_prefix("desktop:") {
             self.desktop.message = Some(message.into());
         } else if let Some(input) = data.strip_prefix("input:") {
@@ -132,29 +170,60 @@ impl Viewer {
         true
     }
 
-    pub(super) fn sample_tile(&self, tile: Div, p: Preview, w: f32, h: f32, controls: bool) -> Div {
+    pub(super) fn desktop_tile(
+        &self,
+        tile: Div,
+        p: Preview,
+        w: f32,
+        h: f32,
+        controls: bool,
+    ) -> Div {
         let zoom = self.wall.video_zoom(p);
-        tile.child(
-            img(self.desktop.art(p.live.unwrap()))
-                .absolute()
-                .left(px((1. - zoom) * w / 2.))
-                .top(px((1. - zoom) * h / 2.))
-                .w(px(w * zoom))
-                .h(px(h * zoom))
-                .object_fit(ObjectFit::Cover),
-        )
-        .when(!controls, |tile| {
-            tile.child(
-                label("离线示例", 11., WHITE)
-                    .absolute()
-                    .bottom(px(9.))
-                    .right(px(10.))
-                    .rounded(px(5.))
-                    .bg(rgba(0x14172095))
-                    .px(px(8.))
-                    .h(px(21.)),
+        let id = p.live.unwrap();
+        let live = video_bridge::is_live();
+        let (image, fit) = if live {
+            let Some((_, img)) = self
+                .desktop
+                .frames
+                .get(&id)
+                .filter(|(generation, _)| p.paused || *generation == p.refreshes)
+            else {
+                return tile.bg(rgb(0x101114));
+            };
+            use crate::monitor::Fit;
+            (
+                img.clone(),
+                match p.fit {
+                    Fit::Contain => ObjectFit::Contain,
+                    Fit::Cover => ObjectFit::Cover,
+                    Fit::Stretch => ObjectFit::Fill,
+                },
             )
-        })
+        } else {
+            (self.desktop.art(id), ObjectFit::Cover)
+        };
+        tile.bg(rgb(0x101114))
+            .child(
+                img(image)
+                    .absolute()
+                    .left(px((1. - zoom) * w / 2.))
+                    .top(px((1. - zoom) * h / 2.))
+                    .w(px(w * zoom))
+                    .h(px(h * zoom))
+                    .object_fit(fit),
+            )
+            .when(!controls && !live, |tile| {
+                tile.child(
+                    label("离线示例", 11., WHITE)
+                        .absolute()
+                        .bottom(px(9.))
+                        .right(px(10.))
+                        .rounded(px(5.))
+                        .bg(rgba(0x14172095))
+                        .px(px(8.))
+                        .h(px(21.)),
+                )
+            })
     }
 
     pub(super) fn desktop_root(&self, root: Div, _window: &mut Window, cx: &Context<Self>) -> Div {
