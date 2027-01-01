@@ -127,8 +127,8 @@ public final class TabletActivity extends NativeActivity {
         return active && !screenOff && !picture.open() && s!=null && s.generation==generation && s.chatRoom==room;
     }
 
-    // The viewer owns the short-lived target. Never change the system volume in this mode.
-    private String volumeTarget;
+    // The wall owns the target while fullscreen or during a temporary adjustment.
+    private long volumeTarget;
     private int capturedKeys;
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -141,7 +141,7 @@ public final class TabletActivity extends NativeActivity {
         }
         if(event.getAction()==KeyEvent.ACTION_DOWN) {
             if(event.getRepeatCount()==0) capturedKeys &= ~bit;
-            if(active && !screenOff && !picture.open() && hasWindowFocus() && volumeTarget!=null) {
+            if(active && !screenOff && !picture.open() && hasWindowFocus() && volumeTarget!=0) {
                 capturedKeys |= bit;
                 signal(0,0,"volume-key:"+volumeTarget+(bit==1?":up":":down"));
                 return true;
@@ -153,8 +153,7 @@ public final class TabletActivity extends NativeActivity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if(!focused && volumeTarget!=null) {
-            volumeTarget=null;
+        if(!focused && volumeTarget!=0) {
             signal(0,0,"cancel");
         }
     }
@@ -162,11 +161,6 @@ public final class TabletActivity extends NativeActivity {
     public void tabletCommand(String data) {
         runOnUiThread(() -> {
             if (isDestroyed() || isFinishing()) return;
-            if (data.startsWith("volume-target:")) {
-                String token=data.substring("volume-target:".length());
-                volumeTarget=active && hasWindowFocus() && !"0".equals(token)?token:null;
-                return;
-            }
             if ("local-hour".equals(data)) {
                 signal(0,0,"local-hour:"+java.time.LocalTime.now().getHour());
                 return;
@@ -277,6 +271,7 @@ public final class TabletActivity extends NativeActivity {
                 attachVideos();
                 JSONObject request = new JSONObject(snapshot);
                 if (picture.open()) return;
+                volumeTarget = request.optLong("volumeTarget",0);
                 handlesBack = request.getBoolean("back");
                 picture.candidate = request.optLong("picture",0);
                 JSONArray items = request.getJSONArray("outputs");
@@ -357,7 +352,7 @@ public final class TabletActivity extends NativeActivity {
     }
 
     @Override protected void onPause() {
-        volumeTarget=null;
+        volumeTarget=0;
         capturedKeys=0;
         signal(0, 0, "cancel");
         signal(0, 0, "background");

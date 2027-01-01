@@ -184,6 +184,33 @@ mod tests {
         model::Action::*,
     };
     #[test]
+    fn fullscreen_swipes_restore_independently_of_wall_bindings() {
+        use crate::gestures::{Command::*, GestureAction::*, Trigger};
+        let mut w = Wall::default();
+        let wall = w.bindings.clone();
+        for (side, command) in [(Trigger::Left, Volume), (Trigger::Right, Brightness)] {
+            for edit in [Open, Mode(true), Pick(side), Propose(command), Confirm] {
+                w.act(Gesture(edit));
+            }
+            w = Wall::decode(&w.encode().unwrap()).unwrap();
+            assert_eq!(w.bindings.get(true, Trigger::Left), Volume);
+            assert_eq!(
+                w.bindings.get(true, Trigger::Right),
+                if side == Trigger::Left {
+                    Volume
+                } else {
+                    Brightness
+                }
+            );
+            assert_eq!(w.bindings.get(false, side), wall.get(false, side));
+        }
+        w.act(Gesture(Mode(true)));
+        w.act(Gesture(Reset));
+        assert_eq!(w.bindings.get(true, Trigger::Left), Brightness);
+        assert_eq!(w.bindings.get(true, Trigger::Right), Volume);
+    }
+
+    #[test]
     fn upgrade_skips_only_sample_cells_and_their_pending_state() {
         let mut wall = Wall::default();
         wall.act(Trial(0));

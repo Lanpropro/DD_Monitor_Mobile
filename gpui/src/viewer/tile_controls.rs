@@ -244,54 +244,68 @@ impl Viewer {
             ))
     }
 
-    fn volume_track(&self, width: f32, level: u8) -> Div {
-        let span = width - 2. * VOLUME_INSET;
-        let filled = span * level as f32 / 100.;
-        div()
-            .w(px(width))
-            .h(px(BUTTON))
+    // Mirror ddm/playback_volume_feedback.py, including its video backing,
+    // frame, icon/text positions and 64 x 2 level bar.
+    pub(super) fn volume_popup(&self, slot: usize, width: f32, height: f32) -> Div {
+        let level = self.wall.audio.volume(slot);
+        let scale = (width / 104.).min(height / 46.).clamp(0., 1.);
+        let glyph = if self.wall.audible(slot) {
+            "sound"
+        } else {
+            "mute"
+        };
+        let track = 104. - 2. * VOLUME_INSET;
+        let badge = div()
             .relative()
-            .flex_shrink_0()
-            .cursor_pointer()
-            .child(self.volume_guard())
+            .w(px(104. * scale))
+            .h(px(46. * scale))
+            .rounded(px(9. * scale))
+            .bg(rgba(GLASS))
+            .border_1()
+            .border_color(rgba(0xffffff34))
             .child(
-                at(VOLUME_INSET, 28., span, 4.)
-                    .rounded_full()
-                    .bg(rgba(0xffffff33)),
+                at(18. * scale, 8. * scale, 23. * scale, 23. * scale).child(icon(
+                    glyph,
+                    23. * scale,
+                    0xffffff,
+                )),
             )
             .child(
-                at(VOLUME_INSET, 28., filled, 4.)
-                    .rounded_full()
-                    .bg(rgb(BLUE)),
+                at(47. * scale, 4. * scale, 52. * scale, 31. * scale)
+                    .flex()
+                    .items_center()
+                    .child(
+                        label(format!("{level}%"), 18. * scale, 0xffffff)
+                            .font_weight(FontWeight::MEDIUM),
+                    ),
             )
             .child(
-                at(VOLUME_INSET + filled - 7., 23., 14., 14.)
+                at(VOLUME_INSET * scale, 35. * scale, track * scale, 2. * scale)
+                    .rounded_full()
+                    .bg(rgba(0xffffff3c)),
+            )
+            .when(level > 0, |v| {
+                v.child(
+                    at(
+                        VOLUME_INSET * scale,
+                        35. * scale,
+                        track * scale * level as f32 / 100.,
+                        2. * scale,
+                    )
                     .rounded_full()
                     .bg(rgb(0xffffff)),
-            )
-    }
-
-    pub(super) fn volume_popup(&self, slot: usize, width: f32) -> Div {
-        let level = self.wall.audio.volume(slot);
-        let track = (width - 40.).clamp(48., 176.);
+                )
+            })
+            .when(self.adjusting_volume(slot), |v| {
+                v.cursor_pointer().child(self.volume_guard())
+            });
         div()
             .absolute()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .rounded(px(12.))
-                    .bg(rgba(0x101114e6))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .px(px(12.))
-                    .pt(px(10.))
-                    .child(label(format!("本路音量  {level}%"), 15., WHITE))
-                    .child(self.volume_track(track, level)),
-            )
+            .child(badge)
     }
 
     fn audio_controls(&self, p: Preview, slot: usize, bar: &BottomBar, cx: &Context<Self>) -> Div {

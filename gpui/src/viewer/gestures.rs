@@ -6,7 +6,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 
 type Position = Point<Pixels>;
 
-pub(super) const VOLUME_INSET: f32 = 9.;
+pub(super) const VOLUME_INSET: f32 = 20.;
 
 #[derive(Clone, Copy)]
 struct VolumeDrag {
@@ -86,12 +86,13 @@ struct VolumeSession {
     slot: usize,
     player: (usize, Option<usize>, usize),
     token: u32,
-    timeout: Option<Task<()>>,
+    fullscreen: bool,
 }
 
 impl VolumeSession {
     fn current(&self, wall: &Wall) -> bool {
-        wall.page == Page::Wall
+        self.fullscreen == wall.fullscreen
+            && wall.page == Page::Wall
             && wall.overlay.is_none()
             && wall.selected == Some(self.slot)
             && VolumeDrag::player(wall, self.slot) == Some(self.player)
@@ -118,6 +119,8 @@ impl VolumeSession {
 #[derive(Default)]
 pub(super) struct Interaction {
     session: Option<VolumeSession>,
+    volume_timeout: Option<Task<()>>,
+    volume_notice: Option<(usize, Task<()>)>,
     next_token: u32,
     buttons: Rc<RefCell<Vec<(Bounds<Pixels>, Action)>>>,
     overlays: Rc<RefCell<Vec<Bounds<Pixels>>>>,
@@ -128,6 +131,37 @@ pub(super) struct Interaction {
     brightness: Option<f32>,
     adjustment: Option<Command>,
     feedback: Option<String>,
+}
+
+impl Interaction {
+    // Fullscreen key routing outlives the transient indicator. Never reuse a
+    // token across player, background, overlay or fullscreen transitions.
+    pub(super) fn volume_target(&mut self, wall: &Wall, foreground: bool) -> u32 {
+        let selected = wall.selected.filter(|&i| {
+            foreground
+                && wall.page == Page::Wall
+                && wall.overlay.is_none()
+                && (wall.fullscreen || self.volume_timeout.is_some())
+                && wall.slots[i].is_some_and(|p| !p.missing)
+        });
+        let Some(slot) = selected else {
+            self.session = None;
+            return 0;
+        };
+        if let Some(session) = &self.session {
+            if session.current(wall) {
+                return session.token;
+            }
+        }
+        self.next_token = self.next_token.wrapping_add(1).max(1);
+        self.session = Some(VolumeSession {
+            slot,
+            player: VolumeDrag::player(wall, slot).unwrap(),
+            token: self.next_token,
+            fullscreen: wall.fullscreen,
+        });
+        self.next_token
+    }
 }
 
 fn xy(p: Position) -> (f32, f32) {
@@ -221,28 +255,22 @@ impl Viewer {
                 .absolute()
                 .size_full(),
             )
-            .when_some(
-                self.gesture
-                    .feedback
-                    .clone()
-                    .filter(|_| self.gesture.adjustment != Some(Command::Volume)),
-                |node, text| {
-                    node.child(
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                surface()
-                                    .bg(rgba(0x101114df))
-                                    .px(px(20.))
-                                    .h(px(48.))
-                                    .child(label(text, 16., WHITE)),
-                            ),
-                    )
-                },
-            )
+            .when_some(self.gesture.feedback.clone(), |node, text| {
+                node.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            surface()
+                                .bg(rgba(0x101114df))
+                                .px(px(20.))
+                                .h(px(48.))
+                                .child(label(text, 16., WHITE)),
+                        ),
+                )
+            })
     }
 
     // Hardware mouse fallback. Claimed touches do not produce synthetic mouse clicks.
@@ -352,41 +380,60 @@ impl Viewer {
         Some(Target::Slot(i))
     }
 
-    pub(super) fn swipe_volume(&self, i: usize) -> Option<&str> {
-        if self.gesture.adjustment == Some(Command::Volume)
-            && matches!(self.gesture.press.as_ref().map(|p| p.target), Some(Target::Slot(slot)) if slot == i)
-        {
-            self.gesture.feedback.as_deref()
-        } else {
-            None
-        }
-    }
-
     pub(super) fn volume_open(&self) -> bool {
-        self.gesture.session.is_some()
+        self.gesture.volume_timeout.is_some()
     }
 
     pub(super) fn adjusting_volume(&self, i: usize) -> bool {
-        self.gesture
-            .session
-            .as_ref()
-            .is_some_and(|s| s.slot == i && s.current(&self.wall))
+        self.volume_open() && self.wall.selected == Some(i)
+    }
+
+    pub(super) fn show_volume(&self, i: usize) -> bool {
+        self.adjusting_volume(i)
+            || self
+                .gesture
+                .volume_notice
+                .as_ref()
+                .is_some_and(|(slot, _)| *slot == i)
+            || (self.gesture.adjustment == Some(Command::Volume)
+                && matches!(self.gesture.press.as_ref().map(|p| p.target), Some(Target::Slot(slot)) if slot == i))
     }
 
     pub(super) fn stop_volume(&mut self) {
-        if self.gesture.session.take().is_some() {
-            crate::video_bridge::command("volume-target:0");
+        self.gesture.volume_timeout = None;
+        self.gesture.volume_notice = None;
+        if !self.wall.fullscreen || self.in_picture {
+            self.gesture.session = None;
         }
     }
 
+    fn flash_volume(&mut self, slot: usize, cx: &mut Context<Self>) {
+        self.gesture.volume_notice = Some((
+            slot,
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1200))
+                    .await;
+                let _ = this.update(cx, |v, cx| {
+                    v.gesture.volume_notice = None;
+                    cx.notify();
+                });
+            }),
+        ));
+        cx.notify();
+    }
+
     fn arm_volume(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.gesture.session.as_mut() else {
-            return;
-        };
         self.idle = None;
-        session.timeout = Some(cx.spawn(async move |this, cx| {
+        self.gesture.volume_timeout = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
             let _ = this.update(cx, |v, cx| {
+                if matches!(
+                    v.gesture.press.as_ref().map(|p| p.target),
+                    Some(Target::Volume(_))
+                ) {
+                    return;
+                }
                 v.stop_volume();
                 v.wake(cx);
                 cx.notify();
@@ -396,14 +443,26 @@ impl Viewer {
     }
 
     pub(super) fn volume_key(&mut self, event: &str, cx: &mut Context<Self>) {
-        if self
-            .gesture
-            .session
-            .as_ref()
-            .is_some_and(|s| s.timeout.is_some() && s.apply(&mut self.wall, event))
+        let Some(session) = &self.gesture.session else {
+            return;
+        };
+        let slot = session.slot;
+        if !self.follows.foreground
+            || (!self.wall.fullscreen && !self.volume_open())
+            || self.in_picture
+            || matches!(
+                self.gesture.press.as_ref().map(|p| p.target),
+                Some(Target::Volume(_))
+            )
+            || !session.apply(&mut self.wall, event)
         {
-            self.persist();
+            return;
+        }
+        self.persist();
+        if self.volume_open() {
             self.arm_volume(cx);
+        } else {
+            self.flash_volume(slot, cx);
         }
     }
 
@@ -422,7 +481,7 @@ impl Viewer {
                 movement: Motion::Vertical,
                 initial,
                 ..
-            }) if self.gesture.feedback.is_some() => {
+            }) if self.gesture.adjustment.is_some() => {
                 let pct = (initial * 100.).round() as u8;
                 match self.gesture.adjustment {
                     Some(Command::Volume) => {
@@ -459,19 +518,7 @@ impl Viewer {
             return;
         }
         if command == Command::Volume {
-            let Some(player) = VolumeDrag::player(&self.wall, i) else {
-                return;
-            };
-            self.gesture.next_token = self.gesture.next_token.wrapping_add(1).max(1);
-            let token = self.gesture.next_token;
-            self.gesture.session = Some(VolumeSession {
-                slot: i,
-                player,
-                token,
-                timeout: None,
-            });
             self.tool_notice = None;
-            crate::video_bridge::command(&format!("volume-target:{token}"));
             self.arm_volume(cx);
             return;
         }
@@ -633,6 +680,7 @@ impl Viewer {
             if self.wall.page == Page::Follows || self.follows.panel == Some(FollowPanel::Picker) {
                 self.hold_follow_order(cx);
             }
+            self.gesture.volume_notice = None;
             let target = self.target_at(e.position, window);
             if self.volume_open() && !matches!(target, Some(Target::Volume(_))) {
                 self.stop_volume();
@@ -643,9 +691,6 @@ impl Viewer {
             window.prevent_default();
             self.idle = None;
             if let Target::Volume(drag) = target {
-                if let Some(session) = &mut self.gesture.session {
-                    session.timeout = None;
-                }
                 self.gesture.pending = None;
                 if drag.update(&mut self.wall, x) {
                     self.gesture.press = Some(Press {
@@ -772,7 +817,6 @@ impl Viewer {
                 match adjustment {
                     Command::Volume => {
                         self.wall.act(Action::Audio(AudioAction::Volume(i, pct)));
-                        self.gesture.feedback = Some(format!("本路音量  {pct}%"));
                     }
                     Command::Brightness => {
                         let value = value.max(0.01);
@@ -805,8 +849,13 @@ impl Viewer {
                 Target::Boundary(_) | Target::Volume(_) => (),
             }
         }
-        self.gesture.adjustment = None;
-        if self.gesture.feedback.take().is_some() {
+        let volume = self.gesture.adjustment.take() == Some(Command::Volume);
+        if volume {
+            if let Target::Slot(i) = press.target {
+                self.flash_volume(i, cx);
+            }
+        }
+        if self.gesture.feedback.take().is_some() || volume {
             self.persist();
         }
         self.wake(cx);
@@ -1078,7 +1127,7 @@ mod tests {
             slot: 1,
             player: VolumeDrag::player(&wall, 1).unwrap(),
             token: 7,
-            timeout: None,
+            fullscreen: false,
         };
         let other = wall.audio.tracks[0];
         wall.act(Action::Audio(AudioAction::Volume(1, 98)));
@@ -1097,16 +1146,46 @@ mod tests {
     }
 
     #[test]
-    fn volume_track_uses_full_hit_height_and_clamps_to_thumb_centres() {
+    fn fullscreen_routes_without_long_press_and_releases_on_exit() {
         let mut wall = Wall::default();
         wall.act(Action::Trial(2));
-        let hit = |x, y| VolumeDrag::hit(&wall, track(118.), point(px(x), px(y)));
+        wall.act(Action::Select(1));
+        let mut input = super::Interaction::default();
+        assert_eq!(input.volume_target(&wall, true), 0);
+        wall.act(Action::Fullscreen);
+        let token = input.volume_target(&wall, true);
+        assert_ne!(token, 0);
+        let key = format!("{token}:down");
+        let first = wall.audio.tracks[0];
+        wall.act(Action::Audio(AudioAction::Volume(1, 55)));
+        assert!(input.session.as_ref().unwrap().apply(&mut wall, &key));
+        assert_eq!(wall.audio.volume(1), 50);
+        assert_eq!(wall.audio.tracks[0], first);
+        assert_eq!(input.volume_target(&wall, true), token);
+        assert!(input.volume_timeout.is_none());
+        assert_eq!(input.volume_target(&wall, false), 0);
+        assert_ne!(input.volume_target(&wall, true), token);
+        assert!(!input.session.as_ref().unwrap().apply(&mut wall, &key));
+        wall.act(Action::QualityMenu);
+        assert_eq!(input.volume_target(&wall, true), 0);
+        wall.act(Action::Back);
+        assert_ne!(input.volume_target(&wall, true), 0);
+        wall.act(Action::Back);
+        assert_eq!(input.volume_target(&wall, true), 0);
+        assert!(input.session.is_none());
+    }
+
+    #[test]
+    fn volume_track_uses_full_hit_height_and_clamps_to_desktop_track() {
+        let mut wall = Wall::default();
+        wall.act(Action::Trial(2));
+        let hit = |x, y| VolumeDrag::hit(&wall, track(104.), point(px(x), px(y)));
         let drag = hit(10., 20.).unwrap();
-        assert!(hit(127., 67.).is_some());
-        assert!(hit(128., 40.).is_none());
+        assert!(hit(113., 67.).is_some());
+        assert!(hit(114., 40.).is_none());
         assert!(hit(60., 68.).is_none());
         assert!(VolumeDrag::hit(&wall, track(18.), point(px(15.), px(40.))).is_none());
-        for (x, expected) in [(-90., 0), (19., 0), (69., 50), (119., 100), (300., 100)] {
+        for (x, expected) in [(-90., 0), (30., 0), (62., 50), (94., 100), (300., 100)] {
             assert!(drag.update(&mut wall, x));
             assert_eq!(wall.audio.volume(0), expected);
         }
@@ -1119,8 +1198,8 @@ mod tests {
         wall.act(Action::Select(1));
         wall.act(Action::Audio(AudioAction::Solo(0)));
         let before = wall.audio.clone();
-        let drag = VolumeDrag::hit(&wall, track(118.), point(px(42.), px(30.))).unwrap();
-        assert!(drag.update(&mut wall, 42.));
+        let drag = VolumeDrag::hit(&wall, track(104.), point(px(42.), px(30.))).unwrap();
+        assert!(drag.update(&mut wall, 45.));
         assert_eq!(wall.audio.volume(1), 23);
         assert!(wall.audio.tracks[1].muted);
         assert_eq!(wall.audio.solo, Some(0));

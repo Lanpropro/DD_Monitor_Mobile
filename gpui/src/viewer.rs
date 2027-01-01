@@ -216,6 +216,7 @@ impl Viewer {
                                 }
                             } else if data == "foreground" {
                                 view.follows.foreground = true;
+                                view.last_output.clear();
                                 view.verify_next();
                                 if view.monitor_needed() && view.follows.pending() == 0 {
                                     view.refresh_follows()
@@ -929,25 +930,8 @@ impl Viewer {
                     )),
             );
         }
-        if let Some(text) = self.swipe_volume(i) {
-            tile = tile.child(
-                div()
-                    .absolute()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        surface()
-                            .bg(rgba(0x101114df))
-                            .px(px(16.))
-                            .h(px(48.))
-                            .child(label(text.to_owned(), 15., WHITE)),
-                    ),
-            );
-        }
-        if self.adjusting_volume(i) {
-            tile = tile.child(self.volume_popup(i, width));
+        if self.show_volume(i) {
+            tile = tile.child(self.volume_popup(i, width, r.h * h - 6.));
         }
         if target {
             tile = tile.child(
@@ -1370,7 +1354,16 @@ impl Render for Viewer {
         }
         #[cfg(all(target_os = "windows", feature = "windows-preview"))]
         self.prune_frames(&outputs, cx);
-        let snapshot=serde_json::json!({"back":self.wall.page!=Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),"picture":self.wall.picture_target().unwrap_or_default(),"outputs":outputs,"chat":{"filter":self.chat.prefs.filter,"scroll":self.chat.prefs.scroll}}).to_string();
+        let volume_target = self
+            .gesture
+            .volume_target(&self.wall, self.follows.foreground);
+        let snapshot = serde_json::json!({
+            "volumeTarget": volume_target,
+            "back": self.wall.page != Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),
+            "picture": self.wall.picture_target().unwrap_or_default(),
+            "outputs": outputs,
+            "chat": {"filter": self.chat.prefs.filter, "scroll": self.chat.prefs.scroll}
+        }).to_string();
         if snapshot != self.last_output {
             if let Err(e) = crate::video_bridge::apply(&snapshot) {
                 log::error!("Video output: {e}");
