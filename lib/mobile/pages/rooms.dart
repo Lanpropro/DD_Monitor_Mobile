@@ -1,78 +1,5 @@
 part of 'pages.dart';
 
-Future<void> showRoomPicker(
-  BuildContext context,
-  MobileController c,
-  int slot,
-) async {
-  final previous = c.state['query'] as String? ?? '';
-  if (previous.isNotEmpty) c.send('search', {'value': ''});
-  final room = await _dialog<Json>(context, c, '添加直播间 · 第 ${slot + 1} 格', (
-    ctx,
-  ) {
-    final live = c.catalog['picker_live'] == true;
-    final ids = (c.state['pickerFiltered'] as List).cast<int>().where((i) {
-      final room = c.entries[i]['room'] as Json;
-      return (!live || room['live'] == true) &&
-          c.slotOf(room) == null &&
-          _supported(room);
-    }).toList();
-    return CustomScrollView(
-      shrinkWrap: true,
-      slivers: [
-        SliverToBoxAdapter(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: TextField(
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: '搜索主播、房号或拼音',
-                  ),
-                  onChanged: (s) => c.send('search', {'value': s}),
-                ),
-              ),
-              _line('输入房号或直播间链接', () async {
-                final result = await _resolve(ctx, c);
-                if (ctx.mounted && result != null) Navigator.pop(ctx, result);
-              }, icon: Icons.add_link),
-              _switch('只看直播中', live, () => c.display('picker_live', !live)),
-              if (ids.isEmpty) _note('暂无可添加的关注，可直接输入房号'),
-            ],
-          ),
-        ),
-        SliverList.builder(
-          itemCount: ids.length,
-          itemBuilder: (ctx, index) {
-            final r = c.entries[ids[index]]['room'] as Json;
-            return ListTile(
-              leading: _avatar(c, r),
-              title: Text(
-                r['name'],
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: Text('${_identity(r)} · ${_status(r)}'),
-              onTap: () => Navigator.pop(ctx, r),
-            );
-          },
-        ),
-        SliverToBoxAdapter(
-          child: _line('完整关注', () {
-            Navigator.pop(ctx);
-            c.send('page', {'value': 1});
-          }, icon: Icons.favorite_border),
-        ),
-      ],
-    );
-  });
-  if (c.state['query'] != previous) c.send('search', {'value': previous});
-  if (room != null && context.mounted) {
-    await _place(context, c, room, slot: slot);
-  }
-}
-
 Future<Json?> _resolve(BuildContext context, MobileController c) async {
   final text = await _input(
     context,
@@ -289,6 +216,13 @@ Future<int?> _target(
   ),
 );
 
+bool _sameTarget(MobileController c, int slot, int? preset, Json previous) {
+  if (c.state['preset'] != preset || slot >= c.cells.length) return false;
+  final current = c.cells[slot];
+  return current['id'] == previous['id'] &&
+      !(previous['state'] == 'waiting' && current['state'] == 'frame');
+}
+
 Future<void> _place(
   BuildContext context,
   MobileController c,
@@ -302,7 +236,8 @@ Future<void> _place(
   final existing = c.slotOf(room);
   slot = existing ?? slot ?? await _target(context, c);
   if (!context.mounted || slot == null || slot >= c.cells.length) return;
-  final previous = c.cells[slot];
+  final preset = c.state['preset'] as int?;
+  final previous = Json.of(c.cells[slot]);
   final replace = existing == null && previous['id'] != null;
   if (replace &&
       !await _confirm(
@@ -314,7 +249,7 @@ Future<void> _place(
     return;
   }
   if (!context.mounted) return;
-  if (slot >= c.cells.length || c.cells[slot]['id'] != previous['id']) {
+  if (!_sameTarget(c, slot, preset, previous)) {
     _notice(context, '画面已变化，请重新选择');
     return;
   }

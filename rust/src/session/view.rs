@@ -46,8 +46,7 @@ impl Session {
 
     pub(super) fn view(&self, include: bool) -> Value {
         let w = &self.wall;
-        let h = w.content_height(self.height, self.visible);
-        let cells=w.layouts.cells_in(w.preset,self.width,h).into_iter().enumerate().map(|(i,r)|{
+        let cells=w.layouts.cells_in(w.preset,self.width,self.height).into_iter().enumerate().map(|(i,r)|{
             let mut item=json!({"slot":i,"rect":rect(r),"id":null,"footprint":w.layouts.footprint(w.preset,i)});
             if let Some(p)=w.slots[i]{
                 let id=p.live.unwrap_or_default();
@@ -87,7 +86,7 @@ impl Session {
         } else {
             vec![]
         };
-        let mut outputs = w.outputs(self.width, self.height, self.scale, self.visible);
+        let mut outputs = w.outputs_in(self.width, self.height, self.scale, self.visible);
         for o in &mut outputs {
             o["floating"] = json!(false);
         }

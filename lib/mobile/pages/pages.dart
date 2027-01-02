@@ -10,6 +10,7 @@ import '../wall/wall.dart';
 
 part 'follows.dart';
 part 'rooms.dart';
+part 'room_drawer.dart';
 part 'mine.dart';
 part 'settings.dart';
 

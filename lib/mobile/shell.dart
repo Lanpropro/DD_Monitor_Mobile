@@ -186,11 +186,7 @@ class _ShellState extends State<MonitorShell> with WidgetsBindingObserver {
           _OfflinePictures(c, dpr)
         else if (!Platform.isAndroid)
           VideoLayer(controller: c),
-        if (page == 0 || drawer)
-          Positioned.fill(
-            bottom: bottom,
-            child: LiveWall(controller: c),
-          ),
+        if (page == 0 || drawer) LiveWall(controller: c, bottomInset: bottom),
         if (page != 0 && !drawer)
           Positioned.fill(
             top: top,
@@ -393,8 +389,9 @@ class _Dock extends StatelessWidget {
       );
     }
 
+    final base = dark ? const Color(0xff2a2d31) : scheme.surfaceContainer;
     return Material(
-      color: dark ? const Color(0xff2a2d31) : scheme.surfaceContainer,
+      color: page == 0 && c.state['dock'] == 0 ? base.withAlpha(234) : base,
       child: Row(
         children: [
           SizedBox(

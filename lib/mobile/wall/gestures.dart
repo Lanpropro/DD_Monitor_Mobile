@@ -33,6 +33,44 @@ String _binding(MobileController c, int trigger) {
         ])[trigger];
 }
 
+// Observe the same pointers as the tiles. An overlay here would intercept
+// vertical volume drags, long presses and taps on the rightmost controls.
+class _EdgeSwipe {
+  final _pointers = <int>{};
+  PointerDownEvent? _start;
+
+  void down(PointerDownEvent e, double left) {
+    _pointers.add(e.pointer);
+    _start =
+        _pointers.length == 1 && e.buttons == 1 && e.localPosition.dx >= left
+        ? e
+        : null;
+  }
+
+  void move(PointerMoveEvent e) {
+    final start = _start;
+    if (start == null) return;
+    final d = e.localPosition - start.localPosition;
+    if (d.distance > 9 && -d.dx <= d.dy.abs()) _start = null;
+  }
+
+  void cancel(PointerEvent e) {
+    _pointers.remove(e.pointer);
+    _start = null;
+  }
+
+  bool end(PointerUpEvent e) {
+    final start = _start;
+    cancel(e);
+    if (start == null ||
+        e.timeStamp - start.timeStamp >= const Duration(milliseconds: 500)) {
+      return false;
+    }
+    final d = e.localPosition - start.localPosition;
+    return d.dx <= -48 && -d.dx > d.dy.abs() * 1.5;
+  }
+}
+
 class _Touch extends StatefulWidget {
   const _Touch({
     super.key,
@@ -109,6 +147,7 @@ class _TouchState extends State<_Touch> {
   void held() {
     tap?.cancel();
     long = true;
+    widget.wall._edgeSwipe._start = null;
     final wall = widget.wall;
     if (wall.drag != null) return;
     final drag = _Drag.start(c, cell, widget.rect, widget.size, start);
@@ -206,7 +245,7 @@ class _TouchState extends State<_Touch> {
   void pressed() {
     if (cell['id'] == null) {
       if (c.visible) {
-        showRoomPicker(context, c, i);
+        widget.wall.openPicker(i);
       } else {
         c.wake();
       }
@@ -224,7 +263,11 @@ class _TouchState extends State<_Touch> {
       c.wake();
     }
     void single() {
-      if (!hidden && mounted && points.isEmpty && c.state['preset'] == preset) {
+      if (!hidden &&
+          mounted &&
+          points.isEmpty &&
+          ModalRoute.isCurrentOf(context) != false &&
+          c.state['preset'] == preset) {
         widget.wall.perform(cell, _binding(c, 0));
       }
     }

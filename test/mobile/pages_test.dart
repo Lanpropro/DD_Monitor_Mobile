@@ -391,6 +391,71 @@ void main() {
     expect(c.accountActions, ['login']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('滚动长关注列表保留搜索和房号入口，小屏键盘弹出后能继续选人', (tester) async {
+    c.state['catalog']['entries'] = List.generate(
+      100,
+      (i) => _Preview.entry(i + 1, true),
+    );
+    c.state['pickerFiltered'] = List.generate(100, (i) => i);
+    await render(
+      tester,
+      () => Builder(
+        builder: (ctx) => TextButton(
+          onPressed: () => showRoomPicker(ctx, c, 1),
+          child: const Text('选台'),
+        ),
+      ),
+      size: const Size(320, 580),
+    );
+    await tapTitle(tester, '选台');
+    final search = find.byType(TextField);
+    final action = find.text('输入房号或直播间链接');
+    final top = tester.getTopLeft(search);
+    final bottom = tester.getTopLeft(action);
+    await tester.drag(find.text('主播4'), const Offset(0, -250));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(search), top);
+    expect(tester.getTopLeft(action), bottom);
+    await tester.enterText(search, '主播');
+    tester.view.viewInsets = FakeViewPadding(
+      bottom: tester.view.devicePixelRatio * 330,
+    );
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(search.hitTestable(), findsOneWidget);
+    await tester.tap(
+      find.textContaining(RegExp(r'^主播[0-9]+$')).hitTestable().first,
+    );
+    await tester.pumpAndSettle();
+    expect(c.changes.last.$1, 'place');
+  });
+
+  testWidgets('选台抽屉分组、直播过滤，原格变更后不覆盖', (tester) async {
+    c.state['catalog']['groups'] = ['默认分组', '常看'];
+    c.state['catalog']['entries'][1]['folder'] = 1;
+    await render(
+      tester,
+      () => Builder(
+        builder: (ctx) => TextButton(
+          onPressed: () => showRoomPicker(ctx, c, 1),
+          child: const Text('选台'),
+        ),
+      ),
+      size: const Size(320, 580),
+    );
+    await tapTitle(tester, '选台');
+    expect(find.text('常看'), findsOneWidget);
+    expect(find.text('默认分组'), findsNothing);
+    await tapTitle(tester, '只看直播中');
+    expect(find.text('主播2'), findsNothing);
+    await tapTitle(tester, '只看直播中');
+    c.cells[1]['id'] = 99;
+    await tapTitle(tester, '主播2');
+    expect(find.text('画面已变化，请重新选择'), findsOneWidget);
+    expect(c.changes.any((action) => action.$1 == 'place'), isFalse);
+  });
+
   testWidgets('选台搜索时返回只关闭弹窗，保留原搜索与画面', (tester) async {
     c.state['query'] = '主播1';
     await render(

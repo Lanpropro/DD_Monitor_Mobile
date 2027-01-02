@@ -59,7 +59,7 @@ impl Session {
                     parse(&v["dx"])?,
                     parse(&v["dy"])?,
                 );
-                let h = w.content_height(self.height, self.visible);
+                let h = self.height;
                 let edge = w
                     .layouts
                     .edges(w.preset)
@@ -189,8 +189,7 @@ impl Session {
         };
         w.act(action);
         if op == "locked" && !w.rotation.locked {
-            w.sync_portrait_layouts(self.width, self.height, self.visible);
-            w.rotate(self.height > self.width, Instant::now());
+            self.sync_orientation();
         }
         Ok(())
     }

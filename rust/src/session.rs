@@ -69,6 +69,13 @@ pub(super) fn dispatch(input: &str) -> String {
 }
 
 impl Session {
+    fn sync_orientation(&mut self) {
+        // Flutter overlays its dock, so portrait layouts always use the full viewport.
+        self.wall
+            .sync_portrait_layouts(self.width, self.height, false);
+        self.wall.rotate(self.height > self.width, Instant::now());
+    }
+
     fn handle(&mut self, op: &str, v: &Value) -> Result<Value> {
         match op {
             "open" => (),
@@ -93,8 +100,7 @@ impl Session {
                 self.height = h;
                 self.scale = s;
                 self.visible = parse(&v["visible"])?;
-                self.wall.sync_portrait_layouts(w, h, self.visible);
-                self.wall.rotate(h > w, Instant::now());
+                self.sync_orientation();
             }
             "tick" => {
                 let expired = self.wall.expire(Instant::now());

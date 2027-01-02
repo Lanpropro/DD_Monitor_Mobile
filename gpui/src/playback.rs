@@ -143,7 +143,10 @@ impl Wall {
     }
 
     pub fn outputs(&self, w: f32, h: f32, scale: f32, visible: bool) -> Vec<Value> {
-        let height = self.content_height(h, visible);
+        self.outputs_in(w, self.content_height(h, visible), scale, visible)
+    }
+
+    pub(crate) fn outputs_in(&self, w: f32, height: f32, scale: f32, visible: bool) -> Vec<Value> {
         let rects = self.layouts.cells_in(self.preset, w, height);
         // The drawer overlays the live wall. Only a full page switch invokes the page policy.
         let away = self.page != Page::Wall && !self.drawer_open();

@@ -64,6 +64,65 @@ void main() {
       await screen('wall');
       expect(c.cells.length, 6);
       expect(find.text('＋ 添加直播间'), findsNWidgets(4));
+      List<Rect> tiles() => [
+        for (var i = 0; i < c.cells.length; i++)
+          tester.getRect(find.byKey(ValueKey('tile-$i'))),
+      ];
+      List<List<dynamic>> videos() => [
+        for (final o in c.state['outputs'])
+          [o['id'], o['generation'], o['x'], o['y'], o['w'], o['h']],
+      ];
+      final initial = tiles();
+      final outputs = videos();
+      expect(initial.last.bottom, closeTo(800, .01));
+      c.hide();
+      await screen('hidden');
+      expect(find.text('布局'), findsNothing);
+      expect(tiles(), initial);
+      expect(videos(), outputs);
+      await tester.tap(find.text('＋ 添加直播间').first);
+      await screen('drawer');
+      expect(find.text('添加直播间 · 第 3 格'), findsOneWidget);
+      expect(find.text('山野频道'), findsOneWidget);
+      expect(find.text('海岸放映室'), findsNothing);
+      expect(tester.getTopLeft(find.byType(TextField)).dx, greaterThan(900));
+      expect(tiles(), initial);
+      expect(videos(), outputs);
+      await tester.enterText(find.byType(TextField), '1004');
+      await tester.pumpAndSettle();
+      expect(find.text('山野频道'), findsNothing);
+      expect(find.text('深空观测站'), findsOneWidget);
+      await tester.tap(find.byTooltip('清空搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('山野频道'), findsOneWidget);
+      await tester.dragFrom(const Offset(940, 390), const Offset(130, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('只看直播中'), findsNothing);
+      expect(c.cells[2]['id'], isNull);
+      expect(c.selected, 0);
+      await tester.dragFrom(const Offset(1276, 350), const Offset(-110, 5));
+      await screen('replace');
+      expect(find.text('替换主播 · 第 1 格'), findsOneWidget);
+      await tester.tap(find.text('山野频道'));
+      await tester.pumpAndSettle();
+      expect(find.text('替换第 1 格'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(videos(), outputs);
+      await tester.tap(find.text('＋ 添加直播间').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('山野频道'));
+      await screen('bottom-controls');
+      expect(c.cells[5]['id'], 1003);
+      expect(c.selected, 5);
+      expect(
+        tester.getBottomRight(find.bySemanticsLabel('全屏')).dy,
+        lessThanOrEqualTo(744),
+      );
+      expect(find.text('布局'), findsOneWidget);
+      expect(tiles(), initial);
+      c.send('remove', {'slot': 5});
+      await tester.pumpAndSettle();
       await tester.tap(find.text('布局'));
       await screen('layouts');
       await tester.tap(find.text('自定义布局'));
@@ -72,6 +131,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.state['custom'], 5);
       expect(c.cells.length, 16);
+      tester.view.physicalSize = const Size(1600, 720);
+      await tester.pumpAndSettle();
+      // The 16:9 board leaves a margin between the last tile and screen edge.
+      expect(tiles().last.right, lessThan(1570));
+      await tester.dragFrom(const Offset(1596, 320), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('只看直播中'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1280, 800);
       c.send('layout', {'id': 3});
       c.send('volume', {'slot': 1, 'value': 34});
       c.send('fullscreen', {'slot': 1});
@@ -92,6 +161,13 @@ void main() {
       tester.view.physicalSize = const Size(412, 892);
       await screen('phone');
       expect(c.state['portrait'], isTrue);
+      final portraitTiles = tiles();
+      await tester.tap(find.text('＋ 添加直播间').first);
+      await screen('phone-drawer');
+      expect(tiles(), portraitTiles);
+      await tester.tapAt(const Offset(8, 300));
+      await tester.pumpAndSettle();
+      expect(find.text('只看直播中'), findsNothing);
       tester.view.physicalSize = const Size(1280, 800);
       await tester.pumpAndSettle();
       expect(c.cells.length, 4);

@@ -109,7 +109,8 @@ Future<void> _panel(
 }
 
 class LiveWall extends StatefulWidget {
-  const LiveWall({required this.controller, super.key});
+  const LiveWall({required this.controller, this.bottomInset = 0, super.key});
+  final double bottomInset;
   final MobileController controller;
   @override
   State<LiveWall> createState() => _WallState();
@@ -118,6 +119,7 @@ class LiveWall extends StatefulWidget {
 class _WallState extends State<LiveWall> {
   MobileController get c => widget.controller;
   _Drag? drag;
+  final _edgeSwipe = _EdgeSwipe();
   int? noticeSlot;
   String? notice;
   Timer? fade;
@@ -140,6 +142,22 @@ class _WallState extends State<LiveWall> {
     fade = Timer(Duration(milliseconds: text == null ? 900 : 1800), () {
       if (mounted) setState(() => noticeSlot = null);
     });
+  }
+
+  void openPicker(int slot) {
+    if (drag != null || ModalRoute.isCurrentOf(context) == false) return;
+    if (c.volumeFocus != null) c.focusVolume(null);
+    showRoomPicker(context, c, slot);
+  }
+
+  void pickSelected() {
+    final slot = c.selected ?? c.cells.indexWhere((cell) => cell['id'] == null);
+    if (slot >= 0 && slot < c.cells.length) {
+      openPicker(slot);
+    } else {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没有空位，请先选中要替换的画面')));
+    }
   }
 
   void perform(Json cell, String action) {
@@ -171,13 +189,25 @@ class _WallState extends State<LiveWall> {
     builder: (context, box) {
       final size = box.biggest;
       final cells = c.cells;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          for (final cell in cells)
-            if (!c.fullscreen || cell['slot'] == c.selected) _tile(cell, size),
-          if (drag != null) IgnorePointer(child: drag!.guide(size)),
-        ],
+      final edge = 24 + MediaQuery.systemGestureInsetsOf(context).right;
+      return Listener(
+        // An aspect-preserving layout can leave the right edge outside every tile.
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (e) => _edgeSwipe.down(e, size.width - edge),
+        onPointerMove: _edgeSwipe.move,
+        onPointerCancel: _edgeSwipe.cancel,
+        onPointerUp: (e) {
+          if (_edgeSwipe.end(e)) pickSelected();
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final cell in cells)
+              if (!c.fullscreen || cell['slot'] == c.selected)
+                _tile(cell, size),
+            if (drag != null) IgnorePointer(child: drag!.guide(size)),
+          ],
+        ),
       );
     },
   );
@@ -188,15 +218,37 @@ class _WallState extends State<LiveWall> {
     final occupied = cell['id'] != null;
     final w = rect.width - 6, h = rect.height - 6;
     final controls = occupied && c.visible && c.selected == i && drag == null;
-    // Tab navigation overlays the top of the wall, unlike the bottom dock.
+    // Only inset controls covered by navigation. Keep the video rect fixed.
     final topInset = c.visible && !c.fullscreen && c.state['dock'] == 2
         ? (52.0 - rect.top).clamp(0.0, math.max(0.0, h - 48)).toDouble()
         : 0.0;
+    final overlap = rect.bottom - (size.height - widget.bottomInset);
+    // The bottom row's 48 px hit targets extend 6 px below its panel.
+    final bottomInset = widget.bottomInset > 0 && overlap > 0
+        ? math.min(overlap + 6, math.max(0.0, h - topInset))
+        : 0.0;
+    final usable = h - topInset - bottomInset;
     final compact =
-        w < 280 || h - topInset < (cell['state'] == 'waiting' ? 190 : 146);
+        w < 280 || usable < (cell['state'] == 'waiting' ? 190 : 146);
+    // Leave centered prompts stationary unless navigation would cover them.
+    final lift = (bottomInset * 2 + 56 - rect.height)
+        .clamp(0.0, bottomInset)
+        .toDouble();
     final paused = cell['paused'] == true;
     final hint = cell['hint']?.toString() ?? '';
-    void pick() => showRoomPicker(context, c, i);
+    final recovery =
+        controls &&
+        !compact &&
+        usable >= 190 &&
+        !paused &&
+        const [
+          'waiting',
+          'error',
+          'decoder',
+          'denied',
+          'unavailable',
+        ].contains(cell['state']);
+    void pick() => openPicker(i);
     return Positioned.fromRect(
       key: ValueKey('tile-$i'),
       rect: rect,
@@ -215,7 +267,14 @@ class _WallState extends State<LiveWall> {
                   if (occupied && !paused && hint.isNotEmpty)
                     Center(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: recovery
+                            ? EdgeInsets.fromLTRB(
+                                8,
+                                topInset,
+                                8,
+                                bottomInset + 44,
+                              )
+                            : EdgeInsets.fromLTRB(8, 0, 8, lift),
                         child: _text(
                           hint,
                           size: w < 340 ? 13 : 15,
@@ -252,7 +311,7 @@ class _WallState extends State<LiveWall> {
           if (!occupied && drag == null)
             Center(
               child: Padding(
-                padding: const EdgeInsets.all(6),
+                padding: EdgeInsets.fromLTRB(6, 6, 6, 6 + lift),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: _button(
@@ -282,32 +341,23 @@ class _WallState extends State<LiveWall> {
               left: 3,
               right: 3,
               top: 3 + topInset,
-              bottom: 3,
-              child: _Controls(this, cell, w, h - topInset),
+              bottom: 3 + bottomInset,
+              child: _Controls(this, cell, w, usable),
             ),
           if (controls && compact)
             Positioned(
               top: 4 + topInset,
               right: 4,
+              height: (usable + 2).clamp(0.0, 48.0).toDouble(),
               child: _button(
                 '更多播放控制',
                 _plate(const Icon(Icons.more_horiz, color: _white)),
                 () => _tools(context, c, cell, _Menu.compact),
               ),
             ),
-          if (controls &&
-              !compact &&
-              h - topInset >= 190 &&
-              !paused &&
-              (cell['state'] == 'waiting' ||
-                  const [
-                    'error',
-                    'decoder',
-                    'denied',
-                    'unavailable',
-                  ].contains(cell['state'])))
+          if (recovery)
             Positioned(
-              top: h / 2 + 16,
+              top: 3 + topInset + usable / 2 - 6,
               left: 0,
               right: 0,
               child: Center(
@@ -320,17 +370,21 @@ class _WallState extends State<LiveWall> {
               ),
             ),
           if (occupied && (noticeSlot == i || c.volumeFocus == i))
-            Center(
-              child: noticeSlot == i && notice != null
-                  ? IgnorePointer(
-                      child: _plate(
-                        Padding(
-                          padding: const EdgeInsets.all(8),
-                          child: _text(notice!, color: _white),
+            Positioned.fill(
+              top: topInset,
+              bottom: bottomInset,
+              child: Center(
+                child: noticeSlot == i && notice != null
+                    ? IgnorePointer(
+                        child: _plate(
+                          Padding(
+                            padding: const EdgeInsets.all(8),
+                            child: _text(notice!, color: _white),
+                          ),
                         ),
-                      ),
-                    )
-                  : _Volume(c, cell),
+                      )
+                    : _Volume(c, cell),
+              ),
             ),
         ],
       ),

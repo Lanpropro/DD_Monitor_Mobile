@@ -74,6 +74,50 @@ fn initial_wall_and_fullscreen_gestures() {
 }
 
 #[test]
+fn floating_dock_keeps_tiles_and_video_outputs_fixed() {
+    let store = Store::new();
+    let mut s = Session::open(&json!({"dir":store.0,"seed":"offline"})).unwrap();
+    s.handle("comments", &json!({"slot":0})).unwrap();
+    for (w, h, aspect) in [(1280, 800, false), (800, 1280, false), (1280, 800, true)] {
+        let viewport = |visible| json!({"w":w,"h":h,"scale":1.5,"visible":visible});
+        s.handle("viewport", &viewport(true)).unwrap();
+        if aspect {
+            s.handle("custom", &json!({"kind":5})).unwrap();
+        }
+        let shown = s.handle("viewport", &viewport(true)).unwrap();
+        let hidden = s.handle("viewport", &viewport(false)).unwrap();
+        assert_eq!(shown["cells"], hidden["cells"]);
+        let mut outputs = shown["outputs"].clone();
+        assert_eq!(outputs.as_array().unwrap().len(), 2);
+        assert!(outputs[0]["chatInset"].as_i64().unwrap() > 0);
+        // The top toolbar only changes the selected video's comment inset.
+        outputs[0]["chatInset"] = json!(0);
+        assert_eq!(outputs, hidden["outputs"]);
+        let restored = s.handle("viewport", &viewport(true)).unwrap();
+        assert_eq!(restored["outputs"], shown["outputs"]);
+        assert_eq!(restored["cells"], shown["cells"]);
+    }
+}
+
+#[test]
+fn floating_dock_keeps_divider_hit_area_fixed() {
+    let store = Store::new();
+    let mut s = store.session();
+    s.handle("layout", &json!({"id":3})).unwrap();
+    for visible in [true, false] {
+        s.handle(
+            "viewport",
+            &json!({"w":1280,"h":800,"scale":1,"visible":visible}),
+        )
+        .unwrap();
+        // 12.8 logical pixels below the divider is outside its 12 px hit area.
+        assert!(s
+            .handle("divider", &json!({"x":0.2,"y":0.516,"dx":0,"dy":0.15}))
+            .is_err());
+    }
+}
+
+#[test]
 fn follows_search_sort_and_picker_have_distinct_scopes() {
     let store = Store::new();
     let mut s = store.session();
@@ -265,8 +309,7 @@ fn rotation_exposes_only_current_presets_and_preserves_custom_boards() {
         if kind == 5 {
             let r = &v["cells"][0]["rect"];
             let width = r[2].as_f64().unwrap() * 1280.0 - 6.0;
-            let height =
-                r[3].as_f64().unwrap() * (800.0 - f64::from(crate::model::BAR_HEIGHT)) - 6.0;
+            let height = r[3].as_f64().unwrap() * 800.0 - 6.0;
             assert!((width / height - 16.0 / 9.0).abs() < 0.001);
         }
     }

@@ -19,6 +19,13 @@ class _Controller extends ChangeNotifier implements MobileController {
   @override
   final Json state = {
     'preset': 2,
+    'catalog': <String, dynamic>{
+      'entries': <Json>[],
+      'groups': ['默认分组'],
+    },
+    'prefs': <String, dynamic>{'reduced': true},
+    'pickerFiltered': <int>[],
+    'query': '',
     'custom': 0,
     'portrait': false,
     'layoutName': '左右两分',
@@ -122,14 +129,18 @@ void main() {
   setUp(() {
     c = _Controller();
   });
-  Future<BuildContext> mount(WidgetTester tester) async {
+  Future<BuildContext> mount(
+    WidgetTester tester, {
+    double bottomInset = 0,
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData.dark(),
         home: Scaffold(
           body: ListenableBuilder(
             listenable: c,
-            builder: (_, _) => LiveWall(controller: c),
+            builder: (_, _) =>
+                LiveWall(controller: c, bottomInset: bottomInset),
           ),
         ),
       ),
@@ -137,6 +148,69 @@ void main() {
     await tester.pumpAndSettle();
     return tester.element(find.byType(LiveWall));
   }
+
+  testWidgets('右缘左滑未选中用首个空位，非边缘、短滑、垂直滑动和双指不打开选台', (tester) async {
+    c.selected = null;
+    await mount(tester);
+    const edge = Offset(795, 300);
+    const left = Offset(-90, 0);
+    await tester.dragFrom(const Offset(750, 300), left);
+    await tester.dragFrom(edge, const Offset(-35, 0));
+    await tester.dragFrom(edge, const Offset(-55, 100));
+    final first = await tester.startGesture(edge);
+    final second = await tester.startGesture(const Offset(740, 400));
+    await first.moveBy(left);
+    await second.moveBy(left);
+    await first.up();
+    await second.up();
+    await tester.pumpAndSettle();
+    expect(find.text('只看直播中'), findsNothing);
+    await tester.dragFrom(edge, left);
+    await tester.pumpAndSettle();
+    expect(find.text('添加直播间 · 第 2 格'), findsOneWidget);
+    expect(c.events, isEmpty);
+  });
+
+  testWidgets('底排小格更多按钮和等待替换按钮均避开浮动底栏', (tester) async {
+    c.cells[0]['rect'] = [0, .83, .5, .17];
+    await mount(tester, bottomInset: 56);
+    expect(
+      tester.getBottomRight(find.bySemanticsLabel('更多播放控制')).dy,
+      lessThanOrEqualTo(544),
+    );
+    c.cells[0].addAll({
+      'rect': [0, .5, .5, .5],
+      'state': 'waiting',
+      'hint': '等待开播',
+    });
+    c.wake();
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomRight(find.text('等待开播')).dy,
+      lessThan(tester.getTopLeft(find.byType(FilledButton)).dy),
+    );
+    expect(
+      tester.getBottomRight(find.byType(FilledButton)).dy,
+      lessThan(tester.getTopLeft(find.bySemanticsLabel('全屏')).dy),
+    );
+    expect(
+      tester.getBottomRight(find.bySemanticsLabel('全屏')).dy,
+      lessThanOrEqualTo(544),
+    );
+  });
+
+  testWidgets('全屏右缘竖滑仍调本路音量，左滑选当前画面', (tester) async {
+    c.fullscreen = true;
+    await mount(tester);
+    await tester.dragFrom(const Offset(795, 320), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(c.cells[0]['volume'], greaterThan(30));
+    expect(find.text('只看直播中'), findsNothing);
+    await tester.dragFrom(const Offset(795, 320), const Offset(-100, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('替换主播 · 第 1 格'), findsOneWidget);
+    expect(c.fullscreen, isTrue);
+  });
 
   testWidgets('空位、收起与唤醒，分隔边只在松手后提交', (tester) async {
     await mount(tester);
