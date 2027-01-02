@@ -1,0 +1,1508 @@
+#[cfg(feature = "developer-tools")]
+use crate::artwork::picture;
+use crate::preference;
+use crate::{
+    artwork::icon,
+    layout::{cells, Rect},
+    model::{Action, Dock, Overlay, Page, Preview, Wall, BAR_HEIGHT, DOCKS, QUALITY, TAB_HEIGHT},
+};
+#[cfg(target_os = "android")]
+use ::jni::{jni_sig, jni_str};
+use gpui::{prelude::*, *};
+#[cfg(target_os = "android")]
+use gpui_mobile::android::jni;
+#[cfg(all(target_os = "windows", feature = "windows-preview"))]
+pub(crate) mod desktop;
+#[cfg(all(target_os = "windows", feature = "windows-preview"))]
+use desktop::motion_enabled;
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: android_activity::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("DDMonitorGPUI"),
+    );
+    jni::install_panic_hook();
+    let _platform = jni::init_platform(&app);
+    let shared = jni::shared_platform().expect("Android platform");
+    let data_dir = app.internal_data_path();
+    Application::with_platform(shared.into_rc()).run(move |cx| {
+        cx.open_window(WindowOptions::default(), move |_, cx| {
+            cx.new(|cx| Viewer::new(data_dir, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+// The Android platform layer does not populate GPUI's reduce_motion flag.
+#[cfg(target_os = "android")]
+fn motion_enabled() -> bool {
+    jni::with_env(|env| {
+        let result = env
+            .call_static_method(
+                jni_str!("android/animation/ValueAnimator"),
+                jni_str!("areAnimatorsEnabled"),
+                jni_sig!("()Z"),
+                &[],
+            )
+            .and_then(|v| v.z());
+        if result.is_err() {
+            env.exception_clear();
+        }
+        result.map_err(|e| e.to_string())
+    })
+    .unwrap_or(false)
+}
+
+mod account_panel;
+mod audience;
+mod chat_panel;
+mod combo_panel;
+mod design;
+mod follow_actions;
+mod follow_panel;
+mod follows;
+use crate::following::{FollowAction as F, Following, Panel as FollowPanel};
+use std::cell::{Cell, RefCell};
+mod editor;
+mod gestures;
+mod layout_picker;
+mod mine;
+mod mixer;
+mod monitor_page;
+mod navigation;
+mod player_controls;
+mod snap_drag;
+mod tile_controls;
+mod transfer_panel;
+use crate::profile::Edit;
+use crate::{audio::AudioAction, gestures::GestureAction, grid::GridAction, snapshot};
+use design::*;
+use std::time::Instant;
+const PAGES: [(Page, &str, &str); 3] = [
+    (Page::Wall, "直播墙", "wall"),
+    (Page::Follows, "关注", "heart"),
+    (Page::Mine, "我的", "person"),
+];
+
+struct Viewer {
+    #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+    desktop: desktop::PreviewWindow,
+    wall: Wall,
+    transfer: transfer_panel::Transfer,
+    combos: crate::combinations::Editor,
+    accounts: crate::accounts::Accounts,
+    monitor: crate::monitor::Monitor,
+    notice_timer: Option<Task<()>>,
+    diagnostics: crate::diagnostics::Diagnostics,
+    chat: crate::chat::Chat,
+    chat_expiry: Option<Task<()>>,
+    chat_drag: Option<chat_panel::Drag>,
+    touch_dot: Option<(f32, f32)>,
+    touch_timer: Option<Task<()>>,
+    follows: Following,
+    follow_press: Option<Task<()>>,
+    score_timer: Option<Task<()>>,
+    photos: RefCell<follow_actions::Photos>,
+    list: follows::CoverGrid,
+    button_press: Option<ButtonPress>,
+    mine_scroll: mine::ProfileScroll,
+    anchor: Cell<Option<usize>>,
+    last_output: String,
+    in_picture: bool,
+    data_dir: Option<PathBuf>,
+    #[cfg(feature = "developer-tools")]
+    art: [Arc<RenderImage>; 4],
+    visible: bool,
+    idle: Option<Task<()>>,
+    live_clock: Option<Task<()>>,
+    audience: audience::Audience,
+    tool_notice: Option<(&'static str, Task<()>)>,
+    divider: Option<gestures::BorderDrag>,
+    snap_drag: Option<snap_drag::GridDrag>,
+    gesture: gestures::Interaction,
+    expiry: Option<Task<()>>,
+    scheduled: Option<Instant>,
+    saved: std::cell::RefCell<Vec<u8>>,
+    warning: std::cell::Cell<Option<&'static str>>,
+    drag: Option<(usize, Option<usize>)>,
+    animate_switch: bool,
+}
+
+impl Viewer {
+    fn offline_preview(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        return !crate::video_bridge::is_live();
+        #[cfg(target_os = "android")]
+        false
+    }
+    fn new(data_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let mut warning = None;
+        let mut wall = Wall::default();
+        let data_dir = data_dir.filter(|dir| {
+            if crate::transfer::transaction::recover(dir).is_err() {
+                warning = Some("备份恢复未完成，已暂停本机读写。请清理空间后重启");
+                false
+            } else {
+                for name in ["transfer-in.tmp", "transfer-out.tmp"] {
+                    let _ = std::fs::remove_file(dir.join(name));
+                }
+                true
+            }
+        });
+        if let Some(dir) = &data_dir {
+            wall = snapshot::load(dir).unwrap_or_else(|_| {
+                warning = Some("上次的直播墙无法读取，已保留原文件");
+                Wall::default()
+            });
+            wall.dock = preference::load(dir);
+            if let Some((options, auto)) = preference::read_options(dir) {
+                wall.profile.prefs = options;
+                wall.auto_hide = auto;
+            }
+        }
+        #[cfg(target_os = "android")]
+        if let Some(win) = jni::platform().and_then(|p| p.primary_window()) {
+            win.set_transparent(true);
+        }
+        cx.set_reduce_motion(wall.profile.prefs.reduced || !motion_enabled());
+        let events = crate::video_bridge::connect();
+        let saved = wall.encode().unwrap_or_default();
+        Self::apply_orientation(&wall);
+        cx.spawn(async move |this, cx| {
+            while let Ok((id, generation, data)) = events.recv().await {
+                if this
+                    .update(cx, |view, cx| {
+                        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                        if view.desktop_event(id, generation, &data, cx) {
+                            return;
+                        }
+                        if id == 0 && data == "back" {
+                            view.activate(Action::Back, cx);
+                        } else if id == 0 {
+                            if let Some(step) = data.strip_prefix("volume-key:") {
+                                view.volume_key(step, cx);
+                            } else if let Some(hour) = data.strip_prefix("local-hour:") {
+                                if let Ok(n) = hour.parse::<u8>() {
+                                    view.monitor.hour = n;
+                                }
+                            } else if let Some(report) = data.strip_prefix("accounts:") {
+                                view.accounts.update(report);
+                            } else if let Some(report) = data.strip_prefix("import:") {
+                                view.accounts.preview(report);
+                            } else if let Some(result) = data.strip_prefix("transfer:") {
+                                view.transfer_response(result, cx);
+                            } else if let Some(report) = data.strip_prefix("diagnostics:") {
+                                view.diagnostics.update(report);
+                            } else if generation == combo_panel::INPUT {
+                                view.combo_input(&data)
+                            } else if generation == chat_panel::INPUT {
+                                view.chat_input(&data);
+                            } else if generation == audience::TOKEN {
+                                view.audience.receive(&data);
+                            } else if generation != 0 {
+                                view.follow_event(generation, &data, cx);
+                                if view.wall.overlay == Some(Overlay::Follow) {
+                                    view.wake(cx)
+                                }
+                            } else if data == "picture:enter" || data == "picture:exit" {
+                                view.in_picture = data == "picture:enter";
+                                view.cancel_gesture();
+                                if !view.in_picture {
+                                    // Reapply changes such as loss of audio focus during PiP.
+                                    view.last_output.clear();
+                                    view.wake(cx);
+                                }
+                            } else if data == "foreground" {
+                                view.follows.foreground = true;
+                                view.last_output.clear();
+                                view.verify_next();
+                                if view.monitor_needed() && view.follows.pending() == 0 {
+                                    view.refresh_follows()
+                                } else {
+                                    view.refresh_next()
+                                }
+                            } else if data == "background" {
+                                view.stop_volume();
+                                view.button_press = None;
+                                view.follows.foreground = false;
+                                view.list.press.cancel();
+                                view.notice_timer = None;
+                                view.monitor.notices.clear();
+                            }
+                            if data == "cancel" {
+                                view.cancel_contact(cx);
+                            }
+                            if data == "silence" {
+                                view.wall.audio.silent = true;
+                                view.persist();
+                            }
+                            if let Some(name) = data.strip_prefix("name:") {
+                                if view.wall.overlay == Some(Overlay::Editor) {
+                                    view.wall.layouts.rename(name);
+                                }
+                            }
+                            cx.notify();
+                        } else if let Some(event) = data.strip_prefix("chat:") {
+                            if view
+                                .chat
+                                .receive(&view.wall, id, generation, event, Instant::now())
+                            {
+                                view.expire_chat(cx);
+                                cx.notify();
+                            }
+                        } else if view.wall.receive(id, generation, &data) {
+                            if let Some(slot) = view.wall.room_slot(id) {
+                                if let Some(p) = view.wall.slots[slot] {
+                                    if view.wall.status[p.room].state == "frame" {
+                                        view.watch_started(id);
+                                    }
+                                }
+                            }
+                            view.check_target();
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let mut view = Self {
+            #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+            desktop: desktop::PreviewWindow::new(cx),
+            last_output: String::new(),
+            in_picture: false,
+            accounts: Default::default(),
+            transfer: Default::default(),
+            combos: Default::default(),
+            monitor: Default::default(),
+            notice_timer: None,
+            diagnostics: Default::default(),
+            chat: Self::load_chat(data_dir.as_deref()),
+            chat_expiry: None,
+            chat_drag: None,
+            touch_dot: None,
+            touch_timer: None,
+            follows: Following::new(data_dir.as_deref()),
+            follow_press: None,
+            score_timer: None,
+            list: follows::CoverGrid::new(),
+            button_press: None,
+            mine_scroll: Default::default(),
+            anchor: Cell::new(None),
+            photos: Default::default(),
+            wall,
+            data_dir,
+            #[cfg(feature = "developer-tools")]
+            art: [
+                picture(include_bytes!("../assets/coast.svg")),
+                picture(include_bytes!("../assets/city.svg")),
+                picture(include_bytes!("../assets/peaks.svg")),
+                picture(include_bytes!("../assets/orbit.svg")),
+            ],
+            visible: true,
+            idle: None,
+            live_clock: None,
+            audience: Default::default(),
+            tool_notice: None,
+            drag: None,
+            divider: None,
+            snap_drag: None,
+            gesture: Default::default(),
+            saved: std::cell::RefCell::new(saved),
+            expiry: None,
+            scheduled: None,
+            warning: std::cell::Cell::new(warning),
+            animate_switch: false,
+        };
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(60))
+                .await;
+            if this
+                .update(cx, |view, cx| {
+                    if view.follows.foreground
+                        && (view.wall.page == Page::Follows
+                            || view.follows.target.is_some()
+                            || view.monitor_needed())
+                    {
+                        if view.monitor.skip > 0 {
+                            view.monitor.skip -= 1;
+                        } else {
+                            view.refresh_follows();
+                        }
+                        cx.notify()
+                    }
+                })
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
+        #[cfg(target_os = "windows")]
+        let live_preview = crate::video_bridge::is_live();
+        #[cfg(target_os = "android")]
+        let live_preview = false;
+        if live_preview || view.monitor_needed() {
+            view.refresh_follows()
+        }
+        view.account_action(crate::accounts::Edit::Load);
+        view.wake(cx);
+        view
+    }
+
+    fn apply_orientation(w: &Wall) {
+        crate::video_bridge::command(if !w.rotation.locked {
+            "auto"
+        } else if w.rotation.portrait {
+            "portrait"
+        } else {
+            "landscape"
+        });
+    }
+
+    fn persist(&self) {
+        let Some(dir) = &self.data_dir else { return };
+        let result = self.wall.encode().and_then(|bytes| {
+            if self.saved.borrow().as_slice() != bytes.as_slice() {
+                snapshot::save(dir, &bytes)?;
+                self.saved.replace(bytes);
+                self.warning.set(None);
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            log::warn!("Wall save failed: {}", error.kind());
+            self.warning.set(Some("直播墙保存失败，轻触重试"));
+        }
+    }
+
+    fn sync_orientation(&mut self, portrait: bool, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let changed = self.wall.expire(now);
+        if self.wall.rotation.portrait != portrait && !self.wall.rotation.locked {
+            self.cancel_gesture();
+            let in_layouts = self.wall.overlay == Some(Overlay::Layouts);
+            if self.wall.overlay == Some(Overlay::Combinations) && self.combos.from_layouts {
+                self.leave_layout_combos();
+            }
+            self.wall.rotate(portrait, now);
+            if in_layouts {
+                self.wall.act(Action::LayoutGroup(false));
+            }
+            if self.follows.target.is_some() {
+                self.follows.cancel_target();
+                self.follows.message = "布局已变化，请重新选择位置".into();
+                self.follows.panel = Some(FollowPanel::Error);
+                self.wall.overlay = Some(Overlay::Follow);
+            } else {
+                self.follows.cancel_input()
+            }
+            log::info!(
+                "rotate portrait={portrait} layout={} pending={}",
+                self.wall.preset,
+                self.wall.rotation.pending()
+            );
+            self.wake(cx);
+            self.persist();
+        } else if changed {
+            self.persist();
+        }
+        let deadline = self.wall.rotation.deadline();
+        if self.scheduled != deadline {
+            self.scheduled = deadline;
+            self.expiry = deadline.map(|t| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(t.saturating_duration_since(Instant::now()))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        view.scheduled = None;
+                        let panel = view.wall.overlay == Some(Overlay::Parked);
+                        if view.wall.expire(Instant::now()) {
+                            if panel && view.wall.overlay.is_none() {
+                                view.wake(cx);
+                            }
+                            view.persist();
+                        }
+                        cx.notify();
+                    });
+                })
+            });
+        }
+    }
+
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        self.visible = true;
+        self.idle = None;
+        if self.wall.auto_hide
+            && !self.volume_open()
+            && self.button_press.is_none()
+            && self.wall.page == Page::Wall
+            && self.wall.overlay.is_none()
+            && self.divider.is_none()
+            && self.snap_drag.is_none()
+            && self.drag.is_none()
+        {
+            let delay = self.wall.profile.prefs.timeout;
+            self.idle = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(delay))
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.visible = false;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    fn cancel_button(&mut self, cx: &mut Context<Self>) {
+        if self.list.press.cancel() | self.button_press.take().is_some() {
+            self.wake(cx);
+            cx.notify();
+        }
+    }
+
+    fn activate(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.button_press = None;
+        self.tool_notice = None;
+        if let Action::Unavailable(reason) = action {
+            self.show_tool_notice(reason, cx);
+            self.wake(cx);
+            cx.notify();
+            return;
+        }
+        if let Action::Transfer(edit) = action {
+            self.edit_transfer(edit, cx);
+            return;
+        }
+        if self.transfer.open() && self.wall.page == Page::Mine && self.wall.overlay.is_none() {
+            if self.transfer.busy_file()
+                && matches!(action, Action::Back | Action::Page(_) | Action::Profile(_))
+            {
+                return;
+            }
+            if action == Action::Back {
+                self.edit_transfer(crate::transfer::Edit::Back, cx);
+                return;
+            }
+            if matches!(action, Action::Profile(_) | Action::Page(_)) {
+                self.transfer = Default::default();
+            }
+        }
+        if self.wall.overlay == Some(Overlay::Combinations)
+            && self.combos.from_layouts
+            && matches!(action, Action::LayoutGroup(_) | Action::Dismiss)
+        {
+            self.leave_layout_combos();
+            self.wall.overlay = None;
+        }
+        if let Action::Combination(edit) = action {
+            self.edit_combo(edit, cx);
+            return;
+        }
+        if self.wall.overlay == Some(Overlay::Combinations)
+            && matches!(action, Action::Back | Action::Dismiss)
+        {
+            self.edit_combo(crate::combinations::Edit::Cancel, cx);
+            return;
+        }
+        if let Action::Monitor(edit) = action {
+            self.edit_monitor(edit, cx);
+            cx.notify();
+            return;
+        }
+        if let Action::Account(edit) = action {
+            self.account_action(edit);
+            if matches!(edit, crate::accounts::Edit::Compose(_)) {
+                self.wake(cx);
+            }
+            cx.notify();
+            return;
+        }
+        if let Action::Chat(edit) = action {
+            self.edit_chat(edit, cx);
+            return;
+        }
+        if action == Action::Gesture(GestureAction::Comments) {
+            self.chat.tab = 0;
+        }
+        if let Action::Diagnostic(control) = action {
+            if let Some(command) = self.diagnostics.control(control) {
+                crate::video_bridge::command(command);
+            }
+            cx.notify();
+            return;
+        }
+        if action != Action::Stay {
+            self.cancel_gesture();
+        }
+        if self.visible
+            || matches!(
+                action,
+                Action::Gesture(_)
+                    | Action::Audio(_)
+                    | Action::Fullscreen
+                    | Action::Comments
+                    | Action::Pause
+                    | Action::Sound
+                    | Action::Back
+            )
+            || matches!(action, Action::Select(_))
+        {
+            let previous = self.wall.page;
+            let old = (self.wall.profile.prefs, self.wall.auto_hide);
+            if action == Action::RetrySave {
+                self.warning.set(None);
+            }
+            if !self.route_follow(action) {
+                self.wall.act(action);
+                if action == Action::Pause {
+                    if let Some(id) = self
+                        .wall
+                        .selected
+                        .and_then(|i| self.wall.slots[i])
+                        .filter(|p| !p.paused)
+                        .and_then(|p| p.live)
+                    {
+                        self.follows.watching.select(&self.follows.data, id);
+                    }
+                }
+            }
+            if cfg!(target_os = "windows") && action == Action::Comments && !self.offline_preview()
+            {
+                self.show_tool_notice("Windows 预览暂不接收实时弹幕", cx);
+            }
+            if previous != self.wall.page && self.wall.page == Page::Follows
+                || matches!(
+                    action,
+                    Action::Profile(Edit::Open(crate::profile::Section::Monitor) | Edit::Detail(5))
+                )
+            {
+                self.refresh_follows()
+            }
+            if action == Action::Orientation {
+                Self::apply_orientation(&self.wall);
+            }
+            if action == Action::Grid(GridAction::Rename) {
+                crate::video_bridge::command(&format!("name:{}", self.wall.layouts.draft_name()));
+            }
+            if self.wall.overlay != Some(Overlay::Editor) {
+                self.wall.layouts.draft = None;
+            }
+            if action != Action::Stay {
+                self.persist();
+            }
+            if old != (self.wall.profile.prefs, self.wall.auto_hide) {
+                if let Some(dir) = &self.data_dir {
+                    if let Err(e) =
+                        preference::save_options(dir, self.wall.profile.prefs, self.wall.auto_hide)
+                    {
+                        log::warn!("display settings: {e}")
+                    }
+                }
+            }
+            if self.wall.page != previous {
+                self.animate_switch = false;
+            }
+            if matches!(
+                action,
+                Action::HideControls | Action::Profile(Edit::Light | Edit::Reduced | Edit::Labels)
+            ) {
+                self.animate_switch = true;
+            }
+            #[cfg(feature = "developer-tools")]
+            if matches!(action, Action::Profile(Edit::Sample)) {
+                self.animate_switch = true;
+            }
+            if self.animate_switch || self.wall.page != previous {
+                cx.set_reduce_motion(self.wall.profile.prefs.reduced || !motion_enabled());
+            }
+            if let (Action::Style(dock), Some(dir)) = (action, &self.data_dir) {
+                if let Err(error) = preference::save(dir, dock) {
+                    log::warn!("Unable to save dock style: {error}");
+                }
+            }
+        }
+        let kind = match action {
+            Action::Pause => "Pause",
+            Action::Sound => "Sound",
+            Action::Refresh => "Refresh",
+            Action::Quality(_) | Action::AutoQuality => "Quality",
+            Action::Remove => "Remove",
+            Action::Fullscreen => "Fullscreen",
+            Action::Follow(_) => "Follow",
+            Action::Page(_) => "Page",
+            Action::Layout(_) => "Layout",
+            Action::Audio(_) => "Audio",
+            _ => "Control",
+        };
+        if self.diagnostics.active() && action != Action::Stay {
+            let slot = self.wall.selected.map_or(0, |i| i + 1);
+            crate::video_bridge::command(&format!("tap:{kind}:{slot}"));
+        }
+        log::info!(
+            "tap {kind} page={:?} layout={} selected={:?} fullscreen={}",
+            self.wall.page,
+            self.wall.preset,
+            self.wall.selected,
+            self.wall.fullscreen
+        );
+        self.wake(cx);
+        cx.notify();
+    }
+
+    fn mark_problem(&self, x: f32, y: f32, cx: &Context<Self>) -> Div {
+        tap(
+            at(x, y, 108., 44.)
+                .rounded(px(10.))
+                .bg(rgb(0x18566b))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.overlay_guard())
+                .child(label("●  标记问题", 14., WHITE)),
+            Action::Diagnostic(crate::diagnostics::Control::Mark),
+            cx,
+        )
+    }
+
+    fn drawer(&self, w: f32, h: f32, cx: &Context<Self>) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
+        let width = (w - 60.).min(1010.);
+        let count = if width >= 840. { 4 } else { 3 };
+        let cw = (width - 32. - 12. * (count - 1) as f32) / count as f32;
+        let ch = cw * 9. / 16.;
+        let mut sheet = at((w - width) / 2., h - ch - 190., width, ch + 84.)
+            .bg(rgb(t.rail))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded(px(16.))
+            .occlude()
+            .child(
+                at(18., 8., width - 36., 40.)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(label("我的关注", 18., t.text).font_weight(FontWeight::SEMIBOLD))
+                    .child(div().flex_1())
+                    .child(glyph_button(
+                        "external_link",
+                        "查看全部关注",
+                        Action::AllFollows,
+                        false,
+                        t,
+                        cx,
+                    ))
+                    .child(glyph_button(
+                        "close",
+                        "收起关注",
+                        Action::Page(Page::Wall),
+                        false,
+                        t,
+                        cx,
+                    )),
+            );
+        let ids = self
+            .follows
+            .visible
+            .iter()
+            .copied()
+            .take(count)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            sheet = sheet.child(tap(
+                at(16., 54., width - 32., ch)
+                    .rounded(px(12.))
+                    .bg(rgb(t.card))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(label("查看全部关注或添加主播 ›", 16., t.text)),
+                Action::AllFollows,
+                cx,
+            ))
+        }
+        for (pos, i) in ids.into_iter().enumerate() {
+            sheet = sheet.child(
+                at(16. + pos as f32 * (cw + 12.), 54., cw, ch).child(self.follow_card(
+                    i,
+                    cw,
+                    ch,
+                    crate::catalog::View::Cover,
+                    t,
+                    cx,
+                )),
+            );
+        }
+        tap(
+            div()
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0()
+                .occlude()
+                .bg(rgba(0x00000040))
+                .child(tap(sheet, Action::Stay, cx)),
+            Action::Page(Page::Wall),
+            cx,
+        )
+    }
+
+    fn tile(&mut self, i: usize, r: Rect, w: f32, h: f32, cx: &mut Context<Self>) -> Div {
+        let top = self.wall.tile_top_inset(r.y == 0., self.visible);
+        let focus = self.wall.selected == Some(i);
+        let target = self.drag.is_some_and(|(_, target)| target == Some(i));
+        let controls = self.visible
+            && focus
+            && self.drag.is_none()
+            && self.snap_drag.is_none()
+            && !self.wall.drawer_open();
+        let width = r.w * w - 6.;
+        let bottom = if !self.visible
+            || (cfg!(target_os = "windows") && self.wall.fullscreen)
+            || r.y + r.h < 0.99
+            || self.wall.dock == Dock::Bar && !self.wall.fullscreen
+        {
+            0.
+        } else if self.wall.fullscreen || (self.wall.dock == Dock::Tabs && r.x > 0.) {
+            33.
+        } else {
+            94.
+        };
+        let available = r.h * h - 6. - top - bottom;
+        let mut tile = at(r.x * w + 3., r.y * h + 3., r.w * w - 6., r.h * h - 6.)
+            .rounded(px(8.))
+            .overflow_hidden()
+            .when(!self.wall.slots[i].is_some_and(|p| p.live.is_some()), |e| {
+                e.bg(rgb(0x101114))
+            });
+        if let Some(p) = self.wall.slots[i] {
+            if p.missing {
+                tile = tile.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(label("平台不可用", 15., MUTED)),
+                );
+                if controls {
+                    tile = tile.child(tap(
+                        surface()
+                            .size(px(44.))
+                            .absolute()
+                            .top(px(top + 4.))
+                            .right(px(4.))
+                            .child(icon("close", 18., WHITE))
+                            .child(self.gesture_guard(Action::Remove, cx)),
+                        Action::Remove,
+                        cx,
+                    ));
+                    let pick = Action::Follow(F::InPlace(i));
+                    tile = tile.child(tap(
+                        surface()
+                            .absolute()
+                            .left(px((r.w * w / 2. - 61.).max(0.)))
+                            .top(px((r.h * h / 2. + 12.).min((r.h * h - 54.).max(0.))))
+                            .w(px(118.))
+                            .h(px(46.))
+                            .bg(rgb(0x007ba8))
+                            .child(label("替换主播", 15., WHITE))
+                            .child(self.gesture_guard(pick, cx)),
+                        pick,
+                        cx,
+                    ));
+                }
+            } else if p.live.is_some() {
+                #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                {
+                    tile = self.desktop_tile(tile, p, r.w * w - 6., r.h * h - 6., controls);
+                }
+                if self.diagnostics.active() {
+                    let stats = self.diagnostics.label(i);
+                    if self.diagnostics.bounds {
+                        tile = tile.border_1().border_color(rgb(0x7ee8ac));
+                    }
+                    if !stats.is_empty() {
+                        tile = tile.child(
+                            div()
+                                .absolute()
+                                .left(px(8.))
+                                .top(px(top + if controls { 60. } else { 6. }))
+                                .px(px(6.))
+                                .py(px(4.))
+                                .bg(rgba(0x15171ce6))
+                                .rounded(px(5.))
+                                .max_w(px((w * r.w - 24.).max(0.)))
+                                .text_size(px(12.))
+                                .child(stats),
+                        );
+                    }
+                }
+                if !self.wall.status[p.room].tile_hint(p.paused).is_empty() {
+                    tile = tile
+                        .child(self.playback_message(i, p, width, available, top, controls, cx));
+                }
+            }
+            #[cfg(feature = "developer-tools")]
+            if p.live.is_none() && !p.missing {
+                let zoom = self.wall.video_zoom(p);
+                let (iw, ih) = (r.w * w - 6., r.h * h - 6.);
+                tile = tile.child(
+                    img(self.art[p.room].clone())
+                        .absolute()
+                        .left(px((1. - zoom) * iw / 2.))
+                        .top(px((1. - zoom) * ih / 2.))
+                        .w(px(zoom * iw))
+                        .h(px(zoom * ih))
+                        .rounded(px(8.))
+                        .object_fit(ObjectFit::Cover),
+                );
+            }
+            #[cfg(feature = "developer-tools")]
+            if p.comments && p.live.is_none() && !p.missing {
+                tile = tile.child(
+                    div()
+                        .absolute()
+                        .top(px(top + 68.))
+                        .right(px(30.))
+                        .rounded(px(8.))
+                        .px(px(10.))
+                        .bg(rgba(0x10111477))
+                        .child(label("这也太好看了！   ·   演示弹幕", 16., WHITE)),
+                );
+            }
+            if p.paused {
+                tile = tile.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .flex()
+                        .justify_center()
+                        .items_center()
+                        .rounded(px(8.))
+                        .bg(rgba(0x00000044))
+                        .child(
+                            surface()
+                                .w(px(104.))
+                                .h(px(42.))
+                                .gap(px(7.))
+                                .child(icon("pause", 16., WHITE))
+                                .child(label("已暂停", 15., WHITE)),
+                        ),
+                );
+            }
+            if controls && !p.missing {
+                // Keep hit targets usable even at the minimum grid spacing.
+                if self.wall.status[p.room].compact_controls(width, available) {
+                    let compact = tool(
+                        surface()
+                            .absolute()
+                            .right(px(4.))
+                            .top(px(top + 4.))
+                            .w(px(54.))
+                            .h(px(48.))
+                            .bg(rgba(0x101114d9))
+                            .child(icon("more", 21., WHITE))
+                            .child(self.gesture_guard(Action::Compact, cx)),
+                        "更多播放控制",
+                        Action::Compact,
+                        cx,
+                    );
+                    tile = tile.child(compact);
+                } else {
+                    self.update_live_info(p, width, cx);
+                    tile = tile.child(self.controls(p, width, r.h * h - 6., top, bottom, cx));
+                }
+                #[cfg(feature = "developer-tools")]
+                if p.live.is_none() && p.refreshes > 0 {
+                    tile = tile.child(
+                        div()
+                            .absolute()
+                            .top(px(top + 60.))
+                            .left(px(10.))
+                            .rounded(px(8.))
+                            .px(px(8.))
+                            .bg(rgba(GLASS))
+                            .child(label(format!("演示刷新 · {}", p.refreshes), 12., WHITE)),
+                    );
+                }
+            }
+        } else if self.drag.is_none() && self.snap_drag.is_none() {
+            let add = Action::Select(i);
+            tile = tile.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(tap(
+                        surface()
+                            .relative()
+                            .h(px(44.))
+                            .px(px(14.))
+                            .rounded(px(8.))
+                            .bg(rgba(0xffffff18))
+                            .hover(|v| v.bg(rgba(0xffffff28)))
+                            .child(
+                                label("＋ 添加直播间", 14., 0xd6dae0)
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(self.gesture_guard(add, cx)),
+                        add,
+                        cx,
+                    )),
+            );
+        }
+        if self.show_volume(i) {
+            tile = tile.child(self.volume_popup(i, width, r.h * h - 6.));
+        }
+        if target {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .size_full()
+                    .rounded(px(8.))
+                    .border(px(3.))
+                    .border_color(rgb(BLUE))
+                    .bg(rgba(0x00a1d633)),
+            );
+        }
+        let tile = self.active_edge(tile, i, width, r.h * h - 6.);
+        self.gesture_tile(tile, i, cx)
+    }
+
+    fn wall(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        if self.wall.fullscreen {
+            return self.tile(self.wall.selected.unwrap(), cells(0)[0], width, height, cx);
+        }
+        let mut wall = div().size_full();
+        for (i, r) in self
+            .wall
+            .layouts
+            .cells_in(self.wall.preset, width, height)
+            .into_iter()
+            .enumerate()
+        {
+            wall = wall.child(self.tile(i, r, width, height, cx));
+        }
+        if let Some(drag) = &self.snap_drag {
+            return wall.child(drag.guide(width, height));
+        }
+        if self.visible && !self.wall.drawer_open() && self.wall.dock != Dock::Bar {
+            wall = wall.child(tool(
+                at(16., height - 87., 48., 48.)
+                    .bg(rgba(0x25272cf5))
+                    .border_1()
+                    .border_color(rgba(0xffffff40))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon("layout", 23., WHITE)),
+                "切换布局",
+                Action::Layouts,
+                cx,
+            ));
+        }
+        wall
+    }
+
+    fn miniature(
+        &self,
+        preset: usize,
+        width: f32,
+        height: f32,
+        place: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
+        let mut grid = div().relative().w(px(width)).h(px(height));
+        let rects = self.wall.layouts.cells_in(preset, width, height);
+        for (i, r) in rects.into_iter().enumerate() {
+            let mut box_ = at(
+                r.x * width + 2.,
+                r.y * height + 2.,
+                (r.w * width - 4.).max(1.),
+                (r.h * height - 4.).max(1.),
+            )
+            .rounded(px(4.))
+            .overflow_hidden()
+            .bg(rgb(if place {
+                if self.wall.slots[i].is_some() {
+                    t.selected
+                } else {
+                    t.card
+                }
+            } else if self.wall.preset == preset {
+                if self.wall.profile.prefs.light {
+                    t.accent
+                } else {
+                    BLUE
+                }
+            } else {
+                0x868b94
+            }))
+            .border_1()
+            .border_color(if place {
+                rgb(if self.wall.slots[i].is_some() {
+                    t.accent
+                } else {
+                    t.line
+                })
+            } else {
+                rgba(0xffffff60)
+            })
+            .flex()
+            .items_center()
+            .justify_center();
+            if place {
+                if let Some(p) = self.wall.slots[i] {
+                    let cover = p
+                        .live
+                        .and_then(|id| self.follows.viewing(id))
+                        .and_then(|r| self.room_image(r, false));
+                    #[cfg(feature = "developer-tools")]
+                    let cover = if p.live.is_none() && !p.missing {
+                        Some(self.art[p.room].clone())
+                    } else {
+                        cover
+                    };
+                    let text = if let Some(image) = cover {
+                        box_ = box_
+                            .child(
+                                img(image)
+                                    .absolute()
+                                    .size_full()
+                                    .rounded(px(4.))
+                                    .object_fit(ObjectFit::Cover),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .size_full()
+                                    .rounded(px(4.))
+                                    .bg(rgba(0x06090d96)),
+                            );
+                        WHITE
+                    } else {
+                        t.text
+                    };
+                    box_ = box_.child(
+                        follows::clipped(self.room_name(&p), 14., text)
+                            .max_w(px((r.w * width - 16.).max(1.)))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    );
+                } else {
+                    box_ = box_.child(label("空位", 14., t.muted));
+                }
+                box_ = tap(box_, Action::Place(i), cx);
+            }
+            grid = grid.child(box_);
+        }
+        grid
+    }
+
+    fn confirm_change(&self, confirm: Action, cx: &Context<Self>) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
+        div()
+            .flex()
+            .gap(px(14.))
+            .child(tap(
+                surface()
+                    .w(px(156.))
+                    .h(px(48.))
+                    .bg(rgb(t.card))
+                    .child(label("取消", 16., t.text)),
+                Action::Dismiss,
+                cx,
+            ))
+            .child(tap(
+                surface()
+                    .w(px(156.))
+                    .h(px(48.))
+                    .bg(rgb(0x007ba8))
+                    .child(label("确认", 16., WHITE)),
+                confirm,
+                cx,
+            ))
+    }
+    fn dialog(&self, overlay: Overlay, width: f32, height: f32, cx: &Context<Self>) -> Div {
+        let t = Theme::new(self.wall.profile.prefs.light);
+        let (title, body) = match overlay {
+            Overlay::Layouts => return self.layout_picker(width, height, false, cx),
+            Overlay::Combinations if self.combos.from_layouts => {
+                return self.layout_picker(width, height, true, cx);
+            }
+            Overlay::Combinations => return self.combo_dialog(width, height, cx),
+            Overlay::Follow => return self.follow_panel(width, height, cx),
+            Overlay::Mixer => return self.mixer(width, height, cx),
+            Overlay::Gestures => return self.gesture_panel(width, height, cx),
+            Overlay::Editor => return self.editor(width, height, cx),
+            Overlay::Parked => {
+                let mut body = div().w(px(408.)).flex().flex_col().gap(px(6.));
+                for (i, p) in self
+                    .wall
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .skip(self.wall.capacity())
+                {
+                    if let Some(p) = p {
+                        body = body.child(tap(
+                            surface()
+                                .w_full()
+                                .h(px(48.))
+                                .flex_shrink_0()
+                                .bg(rgb(t.card))
+                                .child(label(
+                                    format!("{}  ·  关闭并取消恢复", self.room_name(p)),
+                                    15.,
+                                    t.text,
+                                )),
+                            Action::Forget(i),
+                            cx,
+                        ));
+                    }
+                }
+                (
+                    format!("暂存画面 · 最长保留 {} 秒", self.wall.rotation.grace),
+                    div().child(
+                        div()
+                            .id("parked")
+                            .max_h(px(height - 180.))
+                            .overflow_y_scroll()
+                            .child(body),
+                    ),
+                )
+            }
+            Overlay::Shrink(preset) => {
+                let lost = self.wall.slots[self.wall.rectangles(preset).len()..]
+                    .iter()
+                    .flatten()
+                    .map(|p| self.room_name(p))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                (
+                    format!("布局缩小将关闭 {lost}"),
+                    self.confirm_change(Action::Layout(preset), cx),
+                )
+            }
+            #[cfg(test)]
+            Overlay::Place(_) | Overlay::Replace { .. } => unreachable!("model-only test overlay"),
+            #[cfg(any(test, feature = "developer-tools"))]
+            Overlay::ConfirmTrial(test) => {
+                let count = self.wall.slots.iter().flatten().count();
+                let action = if test == 0 {
+                    "本地演示"
+                } else {
+                    "匿名试播"
+                };
+                (
+                    format!("切换到{action}将替换当前 {count} 路画面"),
+                    self.confirm_change(Action::Trial(test), cx),
+                )
+            }
+
+            Overlay::Compact => self.compact_menu(height, t, cx),
+            Overlay::Quality => self.quality_menu(height, t, cx),
+        };
+        let head = div()
+            .w_full()
+            .min_h(px(48.))
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .justify_between()
+            .child(
+                div()
+                    .max_w(px(width - 150.))
+                    .text_size(px(19.))
+                    .text_color(rgb(t.text))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(glyph_button("close", "关闭", Action::Dismiss, false, t, cx));
+        let panel = div()
+            .p(px(20.))
+            .rounded(px(16.))
+            .bg(rgb(t.bg))
+            .border_1()
+            .border_color(rgb(t.line))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(head)
+            .child(body);
+        tap(
+            div()
+                .absolute()
+                .size_full()
+                .top_0()
+                .left_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x00000094))
+                .child(tap(panel, Action::Stay, cx)),
+            Action::Dismiss,
+            cx,
+        )
+    }
+}
+
+impl Render for Viewer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = window.viewport_size();
+        let w = f32::from(size.width);
+        let h = f32::from(size.height);
+        if self.in_picture {
+            // Android owns the selected TextureView during PiP. Do not let its
+            // small window change the room grid, rotation or gesture bindings.
+            let hint = self
+                .wall
+                .selected
+                .and_then(|slot| self.wall.slots[slot])
+                .map(|p| self.wall.status[p.room].hint())
+                .unwrap_or_default();
+            let mini = div().size_full().flex().justify_center().items_center();
+            if !hint.is_empty() {
+                return mini
+                    .bg(rgb(0x101114))
+                    .child(label(hint.to_owned(), 12., WHITE));
+            }
+            return mini.child(at(0., 0., 1., 1.).bg(rgb(0x101114)));
+        }
+        if w > 0. && h > 0. && self.follows.foreground {
+            self.wall.sync_portrait_layouts(w, h, self.visible);
+            self.sync_orientation(h > w, cx);
+        }
+        if let Some(i) = self.follows.scroll_to.take() {
+            self.anchor.set(Some(i))
+        }
+        self.follows.retain_wall(&self.wall);
+        if !self.follows.watching.pending() {
+            self.score_timer = None;
+        } else if self.score_timer.is_none() {
+            self.score_timer = Some(cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if this
+                    .update(cx, |v, _| {
+                        let f = &mut v.follows;
+                        if f.watching.sample(&mut f.data, &v.wall, f.foreground) {
+                            v.save_follows();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }));
+        }
+        self.wall.sync_secondary();
+        self.chat.prune(&self.wall);
+        let mut outputs = self.wall.outputs(w, h, window.scale_factor(), self.visible);
+        for item in &mut outputs {
+            item["floating"] =
+                serde_json::json!(self.chat.target.is_some_and(|id| item["chatRoom"] == id));
+        }
+        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+        self.prune_frames(&outputs, cx);
+        let volume_target = self
+            .gesture
+            .volume_target(&self.wall, self.follows.foreground);
+        let snapshot = serde_json::json!({
+            "volumeTarget": volume_target,
+            "back": self.wall.page != Page::Wall || self.wall.fullscreen || self.wall.overlay.is_some(),
+            "picture": self.wall.picture_target().unwrap_or_default(),
+            "outputs": outputs,
+            "chat": {"filter": self.chat.prefs.filter, "scroll": self.chat.prefs.scroll}
+        }).to_string();
+        if snapshot != self.last_output {
+            if let Err(e) = crate::video_bridge::apply(&snapshot) {
+                log::error!("Video output: {e}");
+            } else {
+                self.last_output = snapshot;
+            }
+        }
+        let body = if self.wall.page == Page::Wall || self.wall.drawer_open() {
+            self.wall(w, self.wall.content_height(h, self.visible), cx)
+                .into_any_element()
+        } else if !cx.reduce_motion() {
+            let key = PAGES.iter().find(|p| p.0 == self.wall.page).unwrap().2;
+            self.page(w, h, cx)
+                .with_animation(
+                    key,
+                    Animation::new(Duration::from_millis(160))
+                        .with_easing(|t| 1. - (1. - t).powi(3)),
+                    |body, t| body.relative().left(px(16. * (1. - t))),
+                )
+                .into_any_element()
+        } else {
+            self.page(w, h, cx).into_any_element()
+        };
+        let events = self.gesture_events(cx);
+        let root = div();
+        #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+        let root = self.desktop_root(root, window, cx);
+        root.relative()
+            .size_full()
+            .overflow_hidden()
+            .when(
+                self.wall.page != Page::Wall && !self.wall.drawer_open(),
+                |e| e.bg(rgb(Theme::new(self.wall.profile.prefs.light).bg)),
+            )
+            .font_family(if cfg!(target_os = "windows") {
+                "Microsoft YaHei UI"
+            } else {
+                "Noto Sans CJK SC"
+            })
+            .text_color(rgb(WHITE))
+            // GPUI Mobile skips empty scenes. Keep a quad in the existing 3 dp gutter
+            // so the last loading mask and auto-hidden controls are actually cleared.
+            .when(self.wall.page == Page::Wall, |root| {
+                root.child(at(0., 0., 1., 1.).bg(rgb(0x101114)))
+            })
+            .child(body)
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _window, cx| {
+                #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                if v.desktop.prompt.is_some() {
+                    v.prompt_key(e, _window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if e.keystroke.key == "escape" && (v.divider.is_some() || v.snap_drag.is_some()) {
+                    cx.stop_propagation();
+                    v.cancel_contact(cx);
+                    return;
+                }
+                if e.keystroke.key == "escape"
+                    && (v.wall.page != Page::Wall || v.wall.overlay.is_some() || v.wall.fullscreen)
+                {
+                    cx.stop_propagation();
+                    v.activate(Action::Back, cx);
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| view.activate(Action::Stay, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, _, _, cx| v.cancel_button(cx)),
+            )
+            .on_mouse_exit(cx.listener(|v, _, _, cx| v.cancel_button(cx)))
+            .child(events)
+            .when_some(
+                self.chat
+                    .visible(&self.wall)
+                    .filter(|_| self.wall.overlay.is_none()),
+                |root, i| root.child(self.chat_window(i, w, h, cx)),
+            )
+            .when(
+                self.diagnostics.active() && self.wall.page == Page::Wall,
+                |mut root| {
+                    if let Some((x, y)) = self.touch_dot.filter(|_| self.diagnostics.touch) {
+                        root = root.child(
+                            at(x - 12., y - 12., 24., 24.)
+                                .rounded_full()
+                                .bg(rgba(0x2dc6ff90))
+                                .border_1()
+                                .border_color(rgb(WHITE)),
+                        );
+                    }
+                    root
+                },
+            )
+            .when(
+                self.visible && self.wall.page == Page::Wall && !self.wall.drawer_open(),
+                |root| {
+                    let Some(i) = self.wall.audio.solo else {
+                        return root;
+                    };
+                    root.child(tap(
+                        at(w / 2. - 93., 62., 186., 44.)
+                            .child(self.overlay_guard())
+                            .rounded(px(12.))
+                            .bg(rgb(PANEL))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(label(format!("第 {} 格独听 · 退出", i + 1), 15., WHITE)),
+                        Action::Audio(AudioAction::Solo(i)),
+                        cx,
+                    ))
+                },
+            )
+            .when(self.wall.drawer_open(), |root| {
+                root.child(self.drawer(w, h, cx))
+            })
+            .when(self.wall.tabs_visible(self.visible), |root| {
+                root.child(self.top_tabs(w, cx))
+            })
+            .when(
+                self.visible && !self.wall.fullscreen && self.wall.dock != Dock::Tabs,
+                |root| root.child(self.dock(w, h, cx)),
+            )
+            .when(
+                self.visible && self.wall.page == Page::Wall && self.wall.rotation.pending() > 0,
+                |root| {
+                    root.child(tap(
+                        at(w / 2. - 110., h - 152., 220., 44.)
+                            .child(self.overlay_guard())
+                            .rounded(px(12.))
+                            .bg(rgb(PANEL))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(label(
+                                format!("暂存 {} 路 · 查看或关闭", self.wall.rotation.pending()),
+                                15.,
+                                WHITE,
+                            )),
+                        Action::Parked,
+                        cx,
+                    ))
+                },
+            )
+            .when(
+                !self.monitor.notices.is_empty()
+                    && self.wall.overlay.is_none()
+                    && self.warning.get().is_none(),
+                |root| root.child(self.notice(w, cx)),
+            )
+            .when_some(self.warning.get(), |root, message| {
+                root.child(tap(
+                    at(w / 2. - 175., 65., 350., 48.)
+                        .child(self.overlay_guard())
+                        .bg(rgb(PANEL))
+                        .rounded(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(label(message, 15., WHITE)),
+                    Action::RetrySave,
+                    cx,
+                ))
+            })
+            .when_some(self.wall.overlay, |root, overlay| {
+                root.child(self.dialog(overlay, w, h, cx))
+            })
+            .map(|root| {
+                #[cfg(all(target_os = "windows", feature = "windows-preview"))]
+                let root = self.desktop_overlay(root, cx);
+                root
+            })
+    }
+}

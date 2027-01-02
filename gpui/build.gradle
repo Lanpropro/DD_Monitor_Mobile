@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application' version '9.1.0'
+}
+
+// Opt-in Android experiment. Never replace an existing preview or share its user data.
+def webTrial = providers.gradleProperty('webTrial').orNull == 'true'
+def output = file(providers.gradleProperty('outputDir').get())
+layout.buildDirectory.set(new File(output, 'build'))
+android {
+    namespace 'io.github.lanpropro.ddmonitor.gpui'
+    compileSdk 36
+    defaultConfig {
+        manifestPlaceholders = [appLabel: webTrial ? 'DD 网页实验' : 'DD Monitor']
+        if (webTrial) {
+            applicationId 'io.github.lanpropro.ddmonitor.gpui.webtrial'
+        }
+        minSdk 26
+        targetSdk 36
+        testInstrumentationRunner 'io.github.lanpropro.ddmonitor.gpui.TabletGestureTest'
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDirs = ['android']
+        jniLibs.srcDirs = [new File(output, 'jniLibs')]
+    }
+    signingConfigs.debug {
+        storeFile file(providers.gradleProperty('debugKey').get())
+    }
+    buildTypes {
+        debug {
+            if (webTrial) applicationIdSuffix '.check'
+        }
+        pilot {
+            if (webTrial) versionNameSuffix '-web'
+            debuggable false
+            signingConfig signingConfigs.debug
+        }
+    }
+    packaging.jniLibs.keepDebugSymbols += ['**/libddmonitor_gpui.so']
+}
+dependencies {
+    compileOnly 'androidx.annotation:annotation-jvm:1.6.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.media3:media3-exoplayer:1.9.2'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.9.2'
+}

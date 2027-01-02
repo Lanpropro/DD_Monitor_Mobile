@@ -1,1 +1,4 @@
 #include "Generated.xcconfig"
+#include "Rust.xcconfig"
+// Keep the FFI entry points in Runner on Xcode 16 and later.
+ENABLE_DEBUG_DYLIB = NO

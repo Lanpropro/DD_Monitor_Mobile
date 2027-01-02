@@ -1,0 +1,69 @@
+[package]
+name = "ddmonitor-gpui"
+version = "0.8.4"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ddmonitor_gpui"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+developer-tools = []
+windows-preview = ["dep:gpui_platform_windows", "dep:gpui", "dep:image", "dep:log", "dep:async-channel", "dep:windows-sys", "dep:libloading"]
+preview-probe = ["windows-preview", "gpui_platform_windows/test-support", "image/png"]
+
+[[bin]]
+name = "dd-mobile-probe"
+path = "src/bin/probe.rs"
+required-features = ["preview-probe"]
+
+[[bin]]
+name = "dd-preview"
+path = "src/bin/preview.rs"
+required-features = ["windows-preview"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform_windows = { version = "=0.3.0", default-features = false, features = ["d3d11"], optional = true }
+gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "ico"], optional = true }
+libloading = { version = "0.8", optional = true }
+async-channel = { version = "2", optional = true }
+log = { version = "0.4", optional = true }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"], optional = true }
+
+[dependencies]
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+pinyin = { version = "0.11", default-features = false, features = ["plain"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["ico"] }
+gpui = { version = "=0.3.0", default-features = false }
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "311927178ddaf611a997b2f0db39483d9f093350", default-features = false }
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+jni = "0.22"
+log = "0.4"
+async-channel = "2.5"
+
+[profile.dev]
+debug = 0
+
+# Keep optimized tablet trials separate from emulator development builds.
+[profile.pilot]
+inherits = "release"
+strip = "symbols"
+opt-level = 1
+
+# The API 36 emulator's Vulkan driver crashes in vkSetDebugUtilsObjectNameEXT.
+# Keep assertions in our code while using wgpu's non-debug instance flags.
+[profile.dev.package.wgpu-types]
+debug-assertions = false
+
+# Icons and opt-in sample artwork use the SVG renderer.
+[profile.dev.package.tiny-skia]
+opt-level = 2
+[profile.dev.package.resvg]
+opt-level = 2

@@ -1,0 +1,7 @@
+// Dart opens the running process. Keep FRB 2.13.0's lookup targets even with dead stripping.
+DDM_INIT = -Wl,-u,_frb_get_rust_content_hash -Wl,-u,_frb_init_frb_dart_api_dl -Wl,-u,_store_dart_post_cobject -Wl,-u,_frb_create_shutdown_callback
+DDM_DISPATCH = -Wl,-u,_frb_pde_ffi_dispatcher_primary -Wl,-u,_frb_pde_ffi_dispatcher_sync -Wl,-u,_frb_dart_fn_deliver_output
+DDM_OPAQUE = -Wl,-u,_frb_dart_opaque_dart2rust_encode -Wl,-u,_frb_dart_opaque_rust2dart_decode -Wl,-u,_frb_dart_opaque_drop_thread_box_persistent_handle
+DDM_BUFFERS = -Wl,-u,_frb_rust_vec_u8_new -Wl,-u,_frb_rust_vec_u8_resize -Wl,-u,_frb_rust_vec_u8_free -Wl,-u,_frb_free_wire_sync_rust2dart_sse -Wl,-u,_frb_free_wire_sync_rust2dart_dco
+OTHER_LDFLAGS = $(inherited) -Wl,-export_dynamic $(DDM_INIT) $(DDM_DISPATCH) $(DDM_OPAQUE) $(DDM_BUFFERS)
+STRIP_STYLE = non-global
