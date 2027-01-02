@@ -1,12 +1,12 @@
 # DD Monitor Mobile
 
-[移动端开发手册](docs/README.md) · [产品路线与试用节点](docs/product/roadmap.md) · [验收矩阵](docs/testing/acceptance.md)
+[开发版变更与待验项](docs/releases/UNRELEASED.md) · [移动端开发手册](docs/README.md) · [产品路线与试用节点](docs/product/roadmap.md) · [验收矩阵](docs/testing/acceptance.md)
 
 ## 当前开发版 · Rust + Flutter 0.9.0-dev.1
 
 移动端默认入口已经切换到 Flutter 界面和共享 Rust 核心。Android 复用 Media3，Windows 预览使用 media_kit，iOS 接入 AVPlayer。新版与旧版分开保存数据。当前为开发包，真机和 iOS 构建待验。
 
-- Windows 日常验收直接双击根目录 [run.cmd](run.cmd)，打开同一份离线预览。F6、F7、F8 切换平板横屏、平板竖屏、手机。实播需显式执行 `run.cmd --flutter-live`。
+- Windows 拉取新代码后先运行 `run.cmd --flutter-build`，日常验收双击根目录 [run.cmd](run.cmd)，打开同一份离线预览。F6、F7、F8 切换平板横屏、平板竖屏、手机。实播需显式执行 `run.cmd --flutter-live`。
 - Android 用 `run.cmd --flutter-arm64` 仅构建调试包。`run.cmd -d <设备ID>` 在指定设备运行新客户端。
 - [构建环境、平台差异与验收步骤](docs/development/rust-flutter.md) · [新版入口](lib/main.dart) · [Rust 会话](rust/src/session.rs)
 
@@ -15,7 +15,7 @@
 **Android 平板内部试用版 0.8.4** · Rust + GPUI · Android 8.0（API 26）起。ARM64 平板使用 `arm64-v8a`，开发模拟器使用 `x86_64`。这是独立的开发包，数据与下方保留的 Flutter 客户端分开。先用游客模式即可试用。
 
 1. 在空墙点「输入房号或链接」或「关注 → 直接观看」，输入房号、直播间直链或一条直播分享文案，解析后核对主播并选位。点空位也可直接为该格选人。临时观看不会自动添加关注。
-2. 在「关注 → 添加关注」核对主播和分组。点卡片选择位置，长按可批量上墙。点已占用的格子先确认替换。
+2. 在「关注 → 添加关注」核对主播和分组。点卡片选择位置，长按打开更多操作，批量上墙从顶部多选进入。点已占用的格子先确认替换。
 3. 轻触画面可调画质、刷新、暂停、声音、弹幕和全屏。长按画面换位，长按声音打开混音，长按「弹」调整浮窗和过滤。
 4. 从「我的 → 直播间组合」保存常用画面。启动时会按上次的房间和音量自动尝试播放。要清空墙请逐格移除，已保存的组合不变。
 5. 从「我的 → 数据同步」先导出备份，再按需导入桌面 v1 或移动端 v1。备份为明文，包含所选的个人数据，请保存在可信位置。
@@ -37,7 +37,7 @@ Android 与 iOS 共用 Dart 界面、布局、关注状态与匿名 B站取流�
 由 [DD_Monitor_CE](https://github.com/Lanpropro/DD_Monitor_CE) 的 `mobile/` 拆分，后续移动端开发、Issue 与 PR 均在本仓库进行。迁移来源与历史映射见 [docs/migration.md](docs/migration.md)，贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 播放器通过 video_player 使用 Android Media3 / iOS AVPlayer。
 
-## 本版功能
+### 原型功能
 
 - 四个浮动 Dock 入口：直播墙、关注、插件、设置。
 - 平板横屏优先：直播墙铺满可用区域，视频保持原比例；移除左上角品牌栏，布局图标位于左下角。其余页面使用完整宽度。
@@ -58,9 +58,9 @@ Android 与 iOS 共用 Dart 界面、布局、关注状态与匿名 B站取流�
 不读取或同步桌面/B站账号、Cookie、本机插件，不发送弹幕；没有录制或回放。
 iOS 工程已生成，最低 iOS15；Windows 上不能完成 iOS 构建、签名或设备验收。
 
-## 开发与验收
+### 原型开发与验收
 
-### 视觉参考
+#### 视觉参考
 
 平板样式参考 [keleus/BewlyCat](https://github.com/keleus/BewlyCat) 的
 `src/styles/variables.scss`、`src/styles/segmentControl.scss`、`src/components/Dock/Dock.vue`、
@@ -69,7 +69,7 @@ iOS 工程已生成，最低 iOS15；Windows 上不能完成 iOS 构建、签名
 为触屏保留至少44逻辑像素的按钮区域；蓝色主按钮使用深色文字以保证对比度。
 关注保留本项目的整张直播封面大卡片、空间选位；Dock仍然5秒闲置收起，空位不显示标注。
 
-### 原型测试范围
+#### 原型测试范围
 
 离线测试覆盖匿名接口、封面/直播截图选择、关注持久化、状态失效、布局空间对应、占位替换确认、搜索筛选、声音互斥、大字号与手机/平板尺寸。
 设备集成测试匿名访问公开房间6和55，验证真实封面卡片、选位、两路播放、Dock保留、暂停/静音状态的后台恢复与停止；停播或网络异常会导致失败。
