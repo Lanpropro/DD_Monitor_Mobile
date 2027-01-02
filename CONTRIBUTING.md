@@ -7,7 +7,7 @@
 - 开始前检查当前目录、分支和 `git status --short`；每个完成的改动更新相关测试、验证并单独提交，只暂存本次文件。
 - Rust 构建遵循[清理与归档要求](docs/development/build-storage.md)。预览数据和签名文件可能与构建产物共处，禁止整目录清空。
 - Rust + GPUI 按[开发与复测入口](docs/development/contributing.md)检查。Windows 离线预览用 `run.cmd --gpui-preview`，匿名实播用 `run.cmd --gpui-live`，USB 真机投屏用 `run.cmd --gpui-mirror`。指定平板模拟器用根目录 `run.cmd --gpui`，ARM64 调试包仅构建用 `run.cmd --gpui-arm64`，内部试用包仅构建用 `run.cmd --gpui-pilot`。分项记录设备、源码、安装包和实际结果。真实账号和发言由用户自行验收。
-- 新版 Flutter 客户端启动与人工验收使用仓库根目录 `run.cmd`，其他系统可使用 `flutter run`。设备 ID 用 `flutter devices` 查询。按[开发与验收文档](docs/development/rust-flutter.md)构建 Rust 动态库并设置 `DDM_TEST_CORE`，让自动化测试覆盖真实桥接。
+- 新版 Flutter 客户端交付前从移动端主工作区执行 `run.cmd --flutter-build`，核对固定目录的 Rust 库和 Flutter 界面资源。Windows 人工验收统一双击仓库根目录 `run.cmd`，不交付临时目录启动脚本。其他系统可使用 `flutter run`。设备 ID 用 `flutter devices` 查询。按[开发与验收文档](docs/development/rust-flutter.md)构建 Rust 动态库并设置 `DDM_TEST_CORE`，让自动化测试覆盖真实桥接。
 - 运行 `flutter pub get --enforce-lockfile`、`dart format --output=none --set-exit-if-changed lib test integration_test`、`flutter analyze`、`flutter test` 和 `git diff --check`。
 - 旧原型播放或交互调整还需执行 `flutter test integration_test/watch_test.dart -d <设备ID>`；此测试匿名访问公开房间，停播或网络故障可能导致失败，不读取真实账号或发送弹幕。
 - Android 构建使用 `flutter build apk --debug --target-platform=android-arm64,android-x64`。iOS 构建与签名需要 macOS/Xcode；模拟器不能替代手机、平板真机性能验收。

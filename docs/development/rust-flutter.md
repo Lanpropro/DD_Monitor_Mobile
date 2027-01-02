@@ -9,11 +9,13 @@
 | 入口 | 行为 |
 | --- | --- |
 | `run.cmd --flutter-build` | 在 Windows 构建调试预览。Flutter 未识别完整 VS 工作负载时，可使用 SDK 中的 CMake 3.22.1 和已安装的 VS 2022 编译工具。 |
-| `run.cmd --flutter-preview` | 打开已构建的离线预览。首次运行使用四个本地示例，其中两个在墙上。改代码后先重新构建。 |
+| 双击根目录 [run.cmd](../../run.cmd) | 统一的 Windows 离线验收入口，与 `run.cmd --flutter-preview` 等效。首次运行使用四个本地示例，其中两个在墙上。后续沿用离线存档。 |
 | `run.cmd --flutter-live` | 打开同一程序的匿名实播模式。首次使用公开房间 55 和 999，全局静音。预览会访问直播平台。 |
 | `run.cmd --flutter-arm64` | 仅构建 Android ARM64 调试包并检查包名、库、架构、符号及对齐。 |
 | `run.cmd -d <设备ID>` | Flutter 在指定设备部署并运行新版入口。 |
 | `run.cmd --gpui-preview` | 保留的 GPUI 离线对照。 |
+
+每次交付前，开发者在移动端主工作区运行 `run.cmd --flutter-build` 刷新固定目录，然后通过根目录 `run.cmd` 验收。双击优先启动上次构建的版本，缺少程序、核心库、Flutter 运行库或界面资源时才触发构建。源代码改动后需重新构建。不要把临时构建目录作为日常验收入口。
 
 Windows 程序位于 `build/windows/x64/runner/Debug/ddmonitor.exe`，依赖同目录的核心库、播放库和 data 目录。按 F6、F7、F8 切换平板横屏、竖屏和手机窗口，Esc 关闭弹层或退出全屏。Windows 预览分开使用 `dd-flutter-offline` 和 `dd-flutter-live` 两个数据目录。默认在应用支持目录下，可用环境变量 `DDM_DATA` 指定独立的测试根目录。
 
@@ -55,9 +57,11 @@ git diff --check
 
 `test/mobile/bridge_test.dart` 使用真实的核心库和临时数据，未设 `DDM_TEST_CORE` 时跳过。Linux 使用对应的 libddmonitor_core.so。Windows 可设置 `DDM_TEST_CAPTURE` 指向已有目录，输出离屏截图。平台消息测试只验证消息处理和路由。共享源码的未使用项可能产生编译警告。
 
+Windows 入口有改动时另运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-windows-entry.ps1`。它用临时替身检查双击、离线、实播和设备参数分发，以及构建失败时的退出状态，不连接直播平台。
+
 ## 手工验收
 
-1. 打开离线预览。选中一格，再点收起。点空格中央「＋ 添加直播间」，选择示例。长按相邻画面的边缘，出现蓝色指示后拖动，日常观看时不显示分隔手柄。
+1. 双击移动端根目录 [run.cmd](../../run.cmd) 打开离线预览。选中一格，再点收起。点空格中央「＋ 添加直播间」，选择示例。长按相邻画面的边缘，出现蓝色指示后拖动，日常观看时不显示分隔手柄。
 2. 打开「布局」，依次检查普通预设、九格、十六格、等比十六格及组合。切换到更少的格子前核对将移出的房间，取消应保留原墙。旋转后检查当前方向的预设与横屏恢复。
 3. 调整一格音量，再全屏并返回，其他格的音量值保持。Android 真机另查墙上物理键、长按喇叭后的临时模式、全屏物理键和退出后的系统行为。
 4. 在「关注」搜索、移动分组、选择位置。检查「我的」手势设置与组合。重启后核对布局、音量和关注。匿名实播单独检查首帧、等待、刷新及全屏返回。

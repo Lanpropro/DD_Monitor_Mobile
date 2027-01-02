@@ -6,7 +6,7 @@
 
 移动端默认入口已经切换到 Flutter 界面和共享 Rust 核心。Android 复用 Media3，Windows 预览使用 media_kit，iOS 接入 AVPlayer。新版与旧版分开保存数据。当前为开发包，真机和 iOS 构建待验。
 
-- Windows 首次执行 `run.cmd --flutter-build`，随后用 `run.cmd --flutter-preview` 预览离线示例，或用 `run.cmd --flutter-live` 启动匿名实播。
+- Windows 日常验收直接双击根目录 [run.cmd](run.cmd)，打开同一份离线预览。F6、F7、F8 切换平板横屏、平板竖屏、手机。实播需显式执行 `run.cmd --flutter-live`。
 - Android 用 `run.cmd --flutter-arm64` 仅构建调试包。`run.cmd -d <设备ID>` 在指定设备运行新客户端。
 - [构建环境、平台差异与验收步骤](docs/development/rust-flutter.md) · [新版入口](lib/main.dart) · [Rust 会话](rust/src/session.rs)
 

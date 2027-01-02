@@ -2,6 +2,7 @@
 setlocal
 chcp 65001 >nul
 pushd "%~dp0"
+if "%~1"=="" goto flutterpreview
 if /i "%~1"=="--flutter-build" goto flutterbuild
 if /i "%~1"=="--flutter-arm64" goto flutterarm
 if /i "%~1"=="--flutter-preview" goto flutterpreview
@@ -26,18 +27,28 @@ popd
 exit /b %MOBILE_EXIT%
 
 :flutterpreview
-set "FLUTTER_PREVIEW=%~dp0build\windows\x64\runner\Debug\ddmonitor.exe"
-if not exist "%FLUTTER_PREVIEW%" (
-    call "%~f0" --flutter-build
-    if errorlevel 1 exit /b 1
+set "FLUTTER_DIR=%~dp0build\windows\x64\runner\Debug"
+for %%F in (ddmonitor.exe ddmonitor_core.dll flutter_windows.dll data\flutter_assets\kernel_blob.bin) do (
+    if not exist "%FLUTTER_DIR%\%%F" goto preparepreview
 )
+goto launchpreview
+
+:preparepreview
+call "%~f0" --flutter-build
+if errorlevel 1 (
+    popd
+    exit /b 1
+)
+
+:launchpreview
 if /i "%~1"=="--flutter-live" (
-    start "" "%FLUTTER_PREVIEW%" --live
+    start "" /d "%FLUTTER_DIR%" "%FLUTTER_DIR%\ddmonitor.exe" --live
 ) else (
-    start "" "%FLUTTER_PREVIEW%"
+    start "" /d "%FLUTTER_DIR%" "%FLUTTER_DIR%\ddmonitor.exe"
 )
+set "MOBILE_EXIT=%ERRORLEVEL%"
 popd
-exit /b 0
+exit /b %MOBILE_EXIT%
 
 :flutterarm
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\build-mobile.ps1" -AndroidArm64
