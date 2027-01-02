@@ -1,7 +1,7 @@
 part of 'controller.dart';
 
 extension _Platform on MobileController {
-  Future<void> _invoke(String method, String raw) async {
+  Future<void> _invoke(String method, Object raw) async {
     if (!_android && defaultTargetPlatform != TargetPlatform.iOS) return;
     try {
       await MobileController._channel.invokeMethod<void>(method, raw);
@@ -11,7 +11,14 @@ extension _Platform on MobileController {
   }
 
   void _apply() {
-    if (!_android || state.isEmpty || offline) return;
+    if (state.isEmpty || offline) return;
+    final defer = canRevealDock && !held;
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        _deferringBottom != defer) {
+      _deferringBottom = defer;
+      _invoke('deferBottomGesture', _deferringBottom);
+    }
+    if (!_android) return;
     final slot = foreground && !held && state['page'] == 0 && !inPicture
         ? (fullscreen ? selected : volumeFocus)
         : null;

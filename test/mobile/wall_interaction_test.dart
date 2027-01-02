@@ -132,6 +132,7 @@ void main() {
   Future<BuildContext> mount(
     WidgetTester tester, {
     double bottomInset = 0,
+    VoidCallback? onRevealDock,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -139,8 +140,11 @@ void main() {
         home: Scaffold(
           body: ListenableBuilder(
             listenable: c,
-            builder: (_, _) =>
-                LiveWall(controller: c, bottomInset: bottomInset),
+            builder: (_, _) => LiveWall(
+              controller: c,
+              bottomInset: bottomInset,
+              onRevealDock: onRevealDock,
+            ),
           ),
         ),
       ),
@@ -169,6 +173,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('添加直播间 · 第 2 格'), findsOneWidget);
     expect(c.events, isEmpty);
+  });
+
+  testWidgets('底边上滑避开系统区域和音量手势，短滑、取消、双指和长按不唤出 Dock', (tester) async {
+    c.visible = false;
+    tester.view.systemGestureInsets = FakeViewPadding(
+      bottom: 24 * tester.view.devicePixelRatio,
+    );
+    addTearDown(tester.view.resetSystemGestureInsets);
+    var reveals = 0;
+    await mount(tester, onRevealDock: () => reveals++);
+    const edge = Offset(200, 558);
+    const up = Offset(2, -90);
+    await tester.dragFrom(edge, const Offset(0, -32));
+    final cancelled = await tester.startGesture(edge);
+    await cancelled.moveBy(up);
+    await cancelled.cancel();
+    final first = await tester.startGesture(edge);
+    final second = await tester.startGesture(const Offset(180, 559));
+    await first.moveBy(up);
+    await second.moveBy(up);
+    await first.up();
+    await second.up();
+    expect(reveals, 0);
+    expect(c.cells.first['volume'], 30);
+    await tester.dragFrom(edge, up);
+    expect(reveals, 1);
+    expect(c.cells.first['volume'], 30);
+    await tester.dragFrom(const Offset(200, 460), up);
+    expect(reveals, 1);
+    expect(c.cells.first['volume'], greaterThan(30));
+    final hold = await tester.startGesture(edge);
+    await tester.pump(const Duration(milliseconds: 510));
+    await hold.moveBy(up);
+    await hold.up();
+    expect(reveals, 1);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('右下角按方向区分关注抽屉和 Dock', (tester) async {
+    var reveals = 0;
+    await mount(tester, onRevealDock: () => reveals++);
+    const corner = Offset(796, 597);
+    await tester.dragFrom(corner, const Offset(-2, -120));
+    await tester.pumpAndSettle();
+    expect(reveals, 1);
+    expect(find.text('只看直播中'), findsNothing);
+    await tester.dragFrom(corner, const Offset(-120, -2));
+    await tester.pumpAndSettle();
+    expect(reveals, 1);
+    expect(find.text('只看直播中'), findsOneWidget);
   });
 
   testWidgets('底排小格更多按钮和等待替换按钮均避开浮动底栏', (tester) async {

@@ -1,8 +1,23 @@
 import Darwin
+import UIKit
 import XCTest
 @testable import Runner
 
 class RunnerTests: XCTestCase {
+  @MainActor
+  func testDockDefersOnlyBottomEdgeAndReturnsItToUIKit() throws {
+    let controller = try XCTUnwrap(WallViewController.current)
+    let original = controller.defersBottomGesture
+    defer { controller.defersBottomGesture = original }
+
+    controller.defersBottomGesture = true
+    XCTAssertEqual(controller.preferredScreenEdgesDeferringSystemGestures, .bottom)
+    XCTAssertFalse(controller.prefersHomeIndicatorAutoHidden)
+    controller.defersBottomGesture = false
+    XCTAssertEqual(controller.preferredScreenEdgesDeferringSystemGestures, [])
+    XCTAssertFalse(controller.prefersHomeIndicatorAutoHidden)
+  }
+
   func testBrightnessRestoresOnlyOncePerForegroundSession() {
     var brightness = BrightnessOverride()
     XCTAssertEqual(brightness.apply("brightness:0.4", current: 0.7), 0.4)

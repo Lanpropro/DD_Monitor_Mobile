@@ -22,6 +22,14 @@ class MobileController extends ChangeNotifier {
   int? get selected => state['selected'];
   String? error;
   bool visible = true;
+  bool dockVisible = true;
+  bool get canRevealDock =>
+      state['page'] == 0 &&
+      state['dock'] == 0 &&
+      !fullscreen &&
+      !inPicture &&
+      !dockVisible;
+  bool _deferringBottom = false;
   bool inPicture = false;
   bool foreground = true;
   int? volumeFocus;
@@ -92,6 +100,7 @@ class MobileController extends ChangeNotifier {
     final oldTarget = (selected, fullscreen, state['page']);
     final wasMonitoring = state['monitoring'] == true;
     state.addAll(result);
+    if (fullscreen || state['page'] != 0) dockVisible = false;
     if (op == 'refreshRooms') _skipRefresh = state['skip'] ?? 0;
     if (result['notices'] case final List notices) {
       if (notices.isNotEmpty) message?.call(notices.join(' · '));
@@ -146,10 +155,11 @@ class MobileController extends ChangeNotifier {
 
   void _scheduleHide() {
     _autoHide?.cancel();
+    final showingBar = state['dock'] == 0 && dockVisible;
     if (held ||
         state['autoHide'] != true ||
         state['page'] != 0 ||
-        !cells.any((e) => e['id'] != null)) {
+        (!showingBar && !cells.any((e) => e['id'] != null))) {
       return;
     }
     _autoHide = Timer(Duration(seconds: state['prefs']['timeout']), hide);
@@ -163,9 +173,19 @@ class MobileController extends ChangeNotifier {
     }
   }
 
+  void revealDock() {
+    if (held || !canRevealDock) return;
+    dockVisible = true;
+    _scheduleHide();
+    _apply();
+    notifyListeners();
+  }
+
   void hide() {
-    if (!held && visible) {
+    if (!held && (visible || dockVisible)) {
       visible = false;
+      dockVisible = false;
+      _apply();
       notifyListeners();
     }
   }
@@ -176,7 +196,8 @@ class MobileController extends ChangeNotifier {
     } else if (_holds > 0) {
       _holds--;
     }
-    wake();
+    // A modal freezes the current controls without revealing anything behind it.
+    _scheduleHide();
     _apply();
   }
 
@@ -208,6 +229,7 @@ class MobileController extends ChangeNotifier {
   void dispose() {
     flush();
     _closed = true;
+    if (_deferringBottom) _invoke('deferBottomGesture', false);
     _tick?.cancel();
     _autoHide?.cancel();
     _focus?.cancel();

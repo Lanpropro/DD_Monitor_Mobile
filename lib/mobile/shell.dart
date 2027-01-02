@@ -160,9 +160,11 @@ class _ShellState extends State<MonitorShell> with WidgetsBindingObserver {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final int page = c.state['page'], dock = c.state['dock'];
     final drawer = c.state['drawer'] == true;
-    final nav = !c.fullscreen && (page != 0 || c.visible);
-    final bool bar = nav && dock == 0, tabs = nav && dock == 2;
-    final viewport = (size, dpr, nav);
+    final controls = !c.fullscreen && (page != 0 || c.visible);
+    final bar = dock == 0 && !c.fullscreen && (page != 0 || c.dockVisible);
+    final tabs = dock == 2 && controls;
+    // The player uses this flag to clear the top controls for comments.
+    final viewport = (size, dpr, controls);
     if (_viewport != viewport && size.height > 56 && size.width > 0) {
       _viewport = viewport;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -171,12 +173,13 @@ class _ShellState extends State<MonitorShell> with WidgetsBindingObserver {
             'w': size.width,
             'h': size.height,
             'scale': dpr,
-            'visible': nav,
+            'visible': controls,
           });
         }
       });
     }
-    final bottom = bar ? 56.0 : 0.0;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final bottom = bar ? 56.0 + safeBottom : 0.0;
     final top = tabs ? 52.0 : 0.0;
     final surface = Theme.of(context).colorScheme.surface;
     return Stack(
@@ -186,7 +189,12 @@ class _ShellState extends State<MonitorShell> with WidgetsBindingObserver {
           _OfflinePictures(c, dpr)
         else if (!Platform.isAndroid)
           VideoLayer(controller: c),
-        if (page == 0 || drawer) LiveWall(controller: c, bottomInset: bottom),
+        if (page == 0 || drawer)
+          LiveWall(
+            controller: c,
+            bottomInset: bottom,
+            onRevealDock: c.canRevealDock ? c.revealDock : null,
+          ),
         if (page != 0 && !drawer)
           Positioned.fill(
             top: top,
@@ -217,16 +225,36 @@ class _ShellState extends State<MonitorShell> with WidgetsBindingObserver {
               ),
             ),
           ),
-        if (bar || tabs)
+        if (tabs)
+          Positioned(left: 0, right: 0, top: 0, height: 52, child: _Dock(c)),
+        if (dock == 0 && !c.fullscreen)
           Positioned(
             left: 0,
             right: 0,
-            top: tabs ? 0 : null,
-            bottom: bar ? 0 : null,
-            height: bar ? 56 : 52,
-            child: _Dock(c),
+            bottom: 0,
+            height: 56 + safeBottom,
+            child: IgnorePointer(
+              ignoring: !bar,
+              child: AnimatedSwitcher(
+                duration:
+                    c.state['prefs']['reduced'] == true ||
+                        MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => SlideTransition(
+                  position: Tween(
+                    begin: const Offset(0, 1),
+                    end: Offset.zero,
+                  ).animate(animation),
+                  child: child,
+                ),
+                child: bar ? _Dock(c) : null,
+              ),
+            ),
           ),
-        if (nav && dock == 1 && page == 0)
+        if (controls && dock == 1 && page == 0)
           Positioned(
             left: 12,
             bottom: 58,
@@ -339,7 +367,10 @@ class _Dock extends StatelessWidget {
     final labels = prefs['labels'] == true;
     final muted = c.state['audio']['silent'] == true;
     final width = MediaQuery.sizeOf(context).width;
-    final side = math.min(104.0, width * 2 / 7);
+    final bottom = c.state['dock'] == 0;
+    final side = bottom
+        ? math.min(52.0, width / 5)
+        : math.min(104.0, width * 2 / 7);
     Widget item(
       String title,
       String icon,
@@ -353,7 +384,11 @@ class _Dock extends StatelessWidget {
           ? const Color(0xffd4d6dd)
           : scheme.onSurfaceVariant;
       return SizedBox(
-        width: primary ? math.min(92, (width - 2 * side) / 3) : side / 2,
+        width: primary
+            ? math.min(92, (width - 2 * side) / 3)
+            : bottom
+            ? side
+            : side / 2,
         height: 48,
         child: Tooltip(
           message: title,
@@ -391,40 +426,49 @@ class _Dock extends StatelessWidget {
 
     final base = dark ? const Color(0xff2a2d31) : scheme.surfaceContainer;
     return Material(
-      color: page == 0 && c.state['dock'] == 0 ? base.withAlpha(234) : base,
-      child: Row(
-        children: [
-          SizedBox(
-            width: side,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: item('布局', 'layout', () {
-                if (page != 0) c.send('page', {'value': 0});
-                showLayouts(context, c);
-              }),
-            ),
+      color: page == 0 && bottom ? base.withAlpha(234) : base,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: bottom ? MediaQuery.viewPaddingOf(context).bottom : 0,
+        ),
+        child: SizedBox(
+          height: bottom ? 56 : 52,
+          child: Row(
+            children: [
+              SizedBox(
+                width: side,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: item('布局', 'layout', () {
+                    if (page != 0) c.send('page', {'value': 0});
+                    showLayouts(context, c);
+                  }),
+                ),
+              ),
+              const Spacer(),
+              for (final i in prefs['reverse'] == true ? [1, 0, 2] : [0, 1, 2])
+                item(
+                  ['直播墙', '关注', '我的'][i],
+                  ['wall', 'heart', 'person'][i],
+                  () {
+                    c.send('page', {'value': i});
+                    c.wake();
+                  },
+                  active: i == page,
+                  primary: true,
+                ),
+              const Spacer(),
+              item('混音', 'mixer', () => showMixer(context, c)),
+              if (!bottom)
+                item(
+                  muted ? '恢复' : '静音',
+                  muted ? 'mute' : 'sound',
+                  () => c.send('silent'),
+                  active: muted,
+                ),
+            ],
           ),
-          const Spacer(),
-          for (final i in prefs['reverse'] == true ? [1, 0, 2] : [0, 1, 2])
-            item(
-              ['直播墙', '关注', '我的'][i],
-              ['wall', 'heart', 'person'][i],
-              () {
-                c.send('page', {'value': i});
-                c.wake();
-              },
-              active: i == page,
-              primary: true,
-            ),
-          const Spacer(),
-          item('混音', 'mixer', () => showMixer(context, c)),
-          item(
-            muted ? '恢复' : '静音',
-            muted ? 'mute' : 'sound',
-            () => c.send('silent'),
-            active: muted,
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -22,6 +22,11 @@ import UIKit
       name: "ddmonitor/platform", binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "deferBottomGesture", let enabled = call.arguments as? Bool {
+        WallViewController.current?.defersBottomGesture = enabled
+        result(nil)
+        return
+      }
       guard call.method == "command", let command = call.arguments as? String,
         command.hasPrefix(BrightnessOverride.prefix)
       else {

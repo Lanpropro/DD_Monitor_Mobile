@@ -109,7 +109,13 @@ Future<void> _panel(
 }
 
 class LiveWall extends StatefulWidget {
-  const LiveWall({required this.controller, this.bottomInset = 0, super.key});
+  const LiveWall({
+    required this.controller,
+    this.bottomInset = 0,
+    this.onRevealDock,
+    super.key,
+  });
+  final VoidCallback? onRevealDock;
   final double bottomInset;
   final MobileController controller;
   @override
@@ -189,15 +195,31 @@ class _WallState extends State<LiveWall> {
     builder: (context, box) {
       final size = box.biggest;
       final cells = c.cells;
-      final edge = 24 + MediaQuery.systemGestureInsetsOf(context).right;
+      final insets = MediaQuery.systemGestureInsetsOf(context);
+      final edge = 24 + insets.right;
+      final bottom = widget.onRevealDock == null
+          ? null
+          : size.height -
+                math.max(
+                  insets.bottom,
+                  MediaQuery.viewPaddingOf(context).bottom,
+                ) -
+                28;
       return Listener(
         // An aspect-preserving layout can leave the right edge outside every tile.
         behavior: HitTestBehavior.translucent,
-        onPointerDown: (e) => _edgeSwipe.down(e, size.width - edge),
+        onPointerDown: (e) => _edgeSwipe.down(e, size.width - edge, bottom),
         onPointerMove: _edgeSwipe.move,
         onPointerCancel: _edgeSwipe.cancel,
         onPointerUp: (e) {
-          if (_edgeSwipe.end(e)) pickSelected();
+          switch (_edgeSwipe.end(e)) {
+            case _EdgeAction.picker:
+              pickSelected();
+            case _EdgeAction.dock:
+              widget.onRevealDock?.call();
+            case null:
+              break;
+          }
         },
         child: Stack(
           fit: StackFit.expand,

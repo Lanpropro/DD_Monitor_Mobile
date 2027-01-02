@@ -33,16 +33,23 @@ String _binding(MobileController c, int trigger) {
         ])[trigger];
 }
 
+enum _EdgeAction { picker, dock }
+
 // Observe the same pointers as the tiles. An overlay here would intercept
 // vertical volume drags, long presses and taps on the rightmost controls.
 class _EdgeSwipe {
   final _pointers = <int>{};
   PointerDownEvent? _start;
 
-  void down(PointerDownEvent e, double left) {
+  bool _right = false, _bottom = false;
+
+  bool reservesBottom(int pointer) => _bottom && _start?.pointer == pointer;
+
+  void down(PointerDownEvent e, double left, double? bottom) {
     _pointers.add(e.pointer);
-    _start =
-        _pointers.length == 1 && e.buttons == 1 && e.localPosition.dx >= left
+    _right = e.localPosition.dx >= left;
+    _bottom = bottom != null && e.localPosition.dy >= bottom;
+    _start = _pointers.length == 1 && e.buttons == 1 && (_right || _bottom)
         ? e
         : null;
   }
@@ -51,7 +58,9 @@ class _EdgeSwipe {
     final start = _start;
     if (start == null) return;
     final d = e.localPosition - start.localPosition;
-    if (d.distance > 9 && -d.dx <= d.dy.abs()) _start = null;
+    if (d.distance <= 9) return;
+    if (-d.dx <= d.dy.abs()) _right = false;
+    if (-d.dy <= d.dx.abs()) _bottom = false;
   }
 
   void cancel(PointerEvent e) {
@@ -59,15 +68,21 @@ class _EdgeSwipe {
     _start = null;
   }
 
-  bool end(PointerUpEvent e) {
+  _EdgeAction? end(PointerUpEvent e) {
     final start = _start;
     cancel(e);
     if (start == null ||
         e.timeStamp - start.timeStamp >= const Duration(milliseconds: 500)) {
-      return false;
+      return null;
     }
     final d = e.localPosition - start.localPosition;
-    return d.dx <= -48 && -d.dx > d.dy.abs() * 1.5;
+    if (_bottom && d.dy <= -48 && -d.dy > d.dx.abs() * 1.5) {
+      return _EdgeAction.dock;
+    }
+    if (_right && d.dx <= -48 && -d.dx > d.dy.abs() * 1.5) {
+      return _EdgeAction.picker;
+    }
+    return null;
   }
 }
 
@@ -192,7 +207,10 @@ class _TouchState extends State<_Touch> {
       moving = true;
       hold?.cancel();
       tap?.cancel();
-      if (delta.dx.abs() > delta.dy.abs()) adjust = 'Off';
+      if (delta.dx.abs() > delta.dy.abs() ||
+          (delta.dy < 0 && wall._edgeSwipe.reservesBottom(e.pointer))) {
+        adjust = 'Off';
+      }
     }
     if (!moving || cell['id'] == null) return;
     final fraction =

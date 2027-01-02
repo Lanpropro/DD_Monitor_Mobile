@@ -75,13 +75,41 @@ void main() {
       final initial = tiles();
       final outputs = videos();
       expect(initial.last.bottom, closeTo(800, .01));
-      c.hide();
+      Future<void> swipeUp() async {
+        await tester.dragFrom(const Offset(640, 794), const Offset(0, -98));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('布局'), findsOneWidget);
+      expect(find.text('混音'), findsOneWidget);
+      expect(find.text('静音'), findsNothing);
+      expect(find.text('恢复'), findsNothing);
+      expect(tester.getCenter(find.text('关注')).dx, closeTo(640, 1));
+      await tester.pump(const Duration(seconds: 6));
       await screen('hidden');
       expect(find.text('布局'), findsNothing);
       expect(tiles(), initial);
       expect(videos(), outputs);
+      await swipeUp();
+      await screen('dock-only');
+      expect(find.text('布局'), findsOneWidget);
+      expect(c.visible, isFalse);
+      await swipeUp();
+      expect(find.text('布局'), findsOneWidget);
+      expect(c.visible, isFalse);
+      expect(c.state['page'], 0);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      await tester.tapAt(initial.first.center);
+      await tester.pumpAndSettle();
+      expect(c.visible, isTrue);
+      expect(find.text('布局'), findsNothing);
+      c.hide();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('＋ 添加直播间').first);
       await screen('drawer');
+      expect(find.text('布局'), findsNothing);
+      expect(c.visible, isFalse);
       expect(find.text('添加直播间 · 第 3 格'), findsOneWidget);
       expect(find.text('山野频道'), findsOneWidget);
       expect(find.text('海岸放映室'), findsNothing);
@@ -102,6 +130,8 @@ void main() {
       expect(c.selected, 0);
       await tester.dragFrom(const Offset(1276, 350), const Offset(-110, 5));
       await screen('replace');
+      expect(find.text('布局'), findsNothing);
+      expect(c.visible, isFalse);
       expect(find.text('替换主播 · 第 1 格'), findsOneWidget);
       await tester.tap(find.text('山野频道'));
       await tester.pumpAndSettle();
@@ -112,7 +142,15 @@ void main() {
       await tester.tap(find.text('＋ 添加直播间').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('山野频道'));
+      await tester.pumpAndSettle();
+      expect(find.text('布局'), findsNothing);
+      final level = c.cells[5]['volume'];
+      await tester.dragFrom(const Offset(1050, 795), const Offset(0, -105));
       await screen('bottom-controls');
+      expect(c.cells[5]['volume'], level);
+      await tester.dragFrom(const Offset(1050, 795), const Offset(0, -105));
+      await tester.pumpAndSettle();
+      expect(c.cells[5]['volume'], level);
       expect(c.cells[5]['id'], 1003);
       expect(c.selected, 5);
       expect(
@@ -151,6 +189,8 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await screen('four');
       expect(c.fullscreen, isFalse);
+      expect(find.text('布局'), findsNothing);
+      await swipeUp();
       await tester.tap(find.text('关注'));
       await screen('follows');
       expect(c.state['page'], 1);
@@ -161,6 +201,15 @@ void main() {
       tester.view.physicalSize = const Size(412, 892);
       await screen('phone');
       expect(c.state['portrait'], isTrue);
+      expect(find.text('布局'), findsNothing);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+      await tester.pumpAndSettle();
+      await tester.dragFrom(const Offset(205, 852), const Offset(0, -100));
+      await screen('phone-dock');
+      expect(tester.getBottomRight(find.text('混音')).dy, lessThanOrEqualTo(868));
+      tester.view.resetViewPadding();
+      c.hide();
+      await tester.pumpAndSettle();
       final portraitTiles = tiles();
       await tester.tap(find.text('＋ 添加直播间').first);
       await screen('phone-drawer');
@@ -180,6 +229,7 @@ void main() {
       expect(restored.state['autoHide'], isFalse);
       restored.dispose();
       await _volumeKeys(tester, root.path);
+      await _iosDock(tester, root.path);
     },
     skip: core == null,
   );
@@ -243,6 +293,44 @@ Future<void> _volumeKeys(WidgetTester tester, String path) async {
     await event('volume-key:$previous:up');
     expect(c.cells[1]['volume'], 39);
     expect(c.cells[0]['volume'], 55);
+  } finally {
+    c.dispose();
+    messenger.setMockMethodCallHandler(channel, null);
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
+Future<void> _iosDock(WidgetTester tester, String path) async {
+  const channel = MethodChannel('ddmonitor/platform');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  final requests = <bool>[];
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    if (call.method == 'deferBottomGesture') {
+      requests.add(call.arguments as bool);
+    }
+    return null;
+  });
+  debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+  final c = MobileController(offline: false);
+  try {
+    c.open(path, '');
+    c.hide();
+    c.wake();
+    expect(requests, [true]);
+    c.holdControls(true);
+    c.revealDock();
+    expect(c.dockVisible, isFalse);
+    c.holdControls(false);
+    c.revealDock();
+    c.revealDock();
+    expect(requests, [true, false, true, false]);
+    c.hide();
+    c.send('fullscreen', {'slot': 0});
+    expect(requests.last, isFalse);
+    c.send('back');
+    expect(requests.last, isTrue);
+    c.send('page', {'value': 2});
+    expect(requests.last, isFalse);
   } finally {
     c.dispose();
     messenger.setMockMethodCallHandler(channel, null);
